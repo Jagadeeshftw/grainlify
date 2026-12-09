@@ -32,10 +32,7 @@ pub(crate) fn status_index_key(status: EscrowStatus) -> DataKey {
 }
 
 fn read_ids(env: &Env, key: &DataKey) -> Vec<u64> {
-    env.storage()
-        .persistent()
-        .get(key)
-        .unwrap_or(Vec::new(env))
+    env.storage().persistent().get(key).unwrap_or(Vec::new(env))
 }
 
 fn write_ids(env: &Env, key: &DataKey, ids: &Vec<u64>) {

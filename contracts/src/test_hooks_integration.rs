@@ -8,9 +8,9 @@
 mod hook_integration_tests {
     use crate::hooks::{
         call_dispute_opened_hook, call_dispute_resolved_hook, call_large_release_hook,
-        call_refund_hook, get_hook_address, get_large_release_threshold,
-        set_hook_address_internal, set_large_release_threshold_internal, HookCall, HookCallEvent,
-        HookCallStatus, HookEventType, RefundReason,
+        call_refund_hook, get_hook_address, get_large_release_threshold, set_hook_address_internal,
+        set_large_release_threshold_internal, HookCall, HookCallEvent, HookCallStatus,
+        HookEventType, RefundReason,
     };
     use crate::mock_hook::{MockHook, MockHookClient};
     use soroban_sdk::{
@@ -102,13 +102,7 @@ mod hook_integration_tests {
             amount_refunded: i128,
         ) {
             Self::record_op(&env);
-            call_dispute_resolved_hook(
-                &env,
-                bounty_id,
-                &outcome,
-                amount_released,
-                amount_refunded,
-            );
+            call_dispute_resolved_hook(&env, bounty_id, &outcome, amount_released, amount_refunded);
         }
     }
 
@@ -307,9 +301,18 @@ mod hook_integration_tests {
 
         let history = mock.get_call_history();
         assert_eq!(history.len(), 3);
-        assert_eq!(history.get(0).unwrap().event_type, HookEventType::LargeRelease);
-        assert_eq!(history.get(1).unwrap().event_type, HookEventType::DisputeOpened);
-        assert_eq!(history.get(2).unwrap().event_type, HookEventType::DisputeResolved);
+        assert_eq!(
+            history.get(0).unwrap().event_type,
+            HookEventType::LargeRelease
+        );
+        assert_eq!(
+            history.get(1).unwrap().event_type,
+            HookEventType::DisputeOpened
+        );
+        assert_eq!(
+            history.get(2).unwrap().event_type,
+            HookEventType::DisputeResolved
+        );
     }
 
     #[test]

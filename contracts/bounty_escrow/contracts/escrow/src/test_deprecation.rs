@@ -268,7 +268,8 @@ fn test_lock_funds_anonymous_blocked_when_deprecated() {
 
     let commitment = BytesN::from_array(&env, &[0u8; 32]);
     let deadline = env.ledger().timestamp() + 1_000;
-    let res = escrow.try_lock_funds_anonymous(&depositor, &commitment, &1u64, &1_000i128, &deadline);
+    let res =
+        escrow.try_lock_funds_anonymous(&depositor, &commitment, &1u64, &1_000i128, &deadline);
     assert_eq!(res, Err(Ok(Error::ContractDeprecated)));
 }
 

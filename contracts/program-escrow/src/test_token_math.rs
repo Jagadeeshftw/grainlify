@@ -262,13 +262,13 @@ fn prop_split_invariant_1_to_10000() {
 fn test_rounding_at_10_percent() {
     // 10% fee rate = 1000 basis points
     let fee_rate = 1000;
-    
+
     // For 9 units, 10% fee is 0.9, floored to 0. Fee = 0.
     // Invariant: fee + net == amount -> 0 + 9 == 9.
     let (fee1, net1) = token_math::split_amount(9, fee_rate);
     assert_eq!(fee1, 0);
     assert_eq!(net1, 9);
-    
+
     // For 10 units, 10% fee is 1.0, floored to 1. Fee = 1.
     // Invariant: fee + net == amount -> 1 + 9 == 10.
     let (fee2, net2) = token_math::split_amount(10, fee_rate);

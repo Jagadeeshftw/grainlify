@@ -76,8 +76,7 @@ mod test {
         for ev in env.events().all().iter() {
             if ev.1.len() >= 2
                 && Symbol::try_from_val(env, &ev.1.get(0).unwrap()).ok() == Some(topic0.clone())
-                && String::try_from_val(env, &ev.1.get(1).unwrap()).ok()
-                    == Some(program_id.clone())
+                && String::try_from_val(env, &ev.1.get(1).unwrap()).ok() == Some(program_id.clone())
             {
                 return true;
             }
@@ -108,8 +107,7 @@ mod test {
         let s = setup();
 
         // Set threshold to 10
-        s.client
-            .set_prog_cb_threshold(&s.program_id, &Some(10u32));
+        s.client.set_prog_cb_threshold(&s.program_id, &Some(10u32));
 
         let program_data = get_program_data(&s.env, &s.client.address, &s.program_id);
         assert_eq!(program_data.circuit_breaker_threshold, Some(10));
@@ -121,8 +119,7 @@ mod test {
         let s = setup();
 
         // Set threshold to 10
-        s.client
-            .set_prog_cb_threshold(&s.program_id, &Some(10u32));
+        s.client.set_prog_cb_threshold(&s.program_id, &Some(10u32));
 
         // Reset to None
         s.client.set_prog_cb_threshold(&s.program_id, &None);
@@ -144,8 +141,7 @@ mod test {
     #[should_panic(expected = "804")]
     fn test_threshold_too_high() {
         let s = setup();
-        s.client
-            .set_prog_cb_threshold(&s.program_id, &Some(101u32));
+        s.client.set_prog_cb_threshold(&s.program_id, &Some(101u32));
     }
 
     /// Threshold of 1 is valid (minimum allowed).
@@ -162,8 +158,7 @@ mod test {
     #[test]
     fn test_threshold_maximum_valid() {
         let s = setup();
-        s.client
-            .set_prog_cb_threshold(&s.program_id, &Some(100u32));
+        s.client.set_prog_cb_threshold(&s.program_id, &Some(100u32));
 
         let program_data = get_program_data(&s.env, &s.client.address, &s.program_id);
         assert_eq!(program_data.circuit_breaker_threshold, Some(100));
@@ -178,8 +173,7 @@ mod test {
     fn test_set_threshold_emits_event() {
         let s = setup();
 
-        s.client
-            .set_prog_cb_threshold(&s.program_id, &Some(10u32));
+        s.client.set_prog_cb_threshold(&s.program_id, &Some(10u32));
 
         assert!(
             has_event_topic(&s.env, symbol_short!("CbThrSet"), &s.program_id),
@@ -193,12 +187,10 @@ mod test {
         let s = setup();
 
         // First set: previous is None
-        s.client
-            .set_prog_cb_threshold(&s.program_id, &Some(10u32));
+        s.client.set_prog_cb_threshold(&s.program_id, &Some(10u32));
 
         // Second set: previous is Some(10)
-        s.client
-            .set_prog_cb_threshold(&s.program_id, &Some(20u32));
+        s.client.set_prog_cb_threshold(&s.program_id, &Some(20u32));
 
         // Verify events were emitted
         let events = s.env.events().all();
@@ -230,8 +222,7 @@ mod test {
         s.env.mock_auths(&[]);
 
         // Try to set threshold as unauthorized user
-        s.client
-            .set_prog_cb_threshold(&s.program_id, &Some(10u32));
+        s.client.set_prog_cb_threshold(&s.program_id, &Some(10u32));
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -244,8 +235,7 @@ mod test {
         let s = setup();
 
         // Set custom threshold to 5
-        s.client
-            .set_prog_cb_threshold(&s.program_id, &Some(5u32));
+        s.client.set_prog_cb_threshold(&s.program_id, &Some(5u32));
 
         let program_data = get_program_data(&s.env, &s.client.address, &s.program_id);
         let threshold = program_data

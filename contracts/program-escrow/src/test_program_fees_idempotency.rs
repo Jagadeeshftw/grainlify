@@ -181,8 +181,7 @@ fn test_batch_payout_idempotent_first_time() {
     let idempotency_key = String::from_str(&env, "batch-payout-001");
 
     let initial_balance = token_client.balance(&client.address);
-    let data =
-        client.batch_payout_idempotent(&idempotency_key, &recipients, &amounts);
+    let data = client.batch_payout_idempotent(&idempotency_key, &recipients, &amounts);
 
     assert_eq!(data.remaining_balance, 7000);
     assert_eq!(
@@ -204,15 +203,13 @@ fn test_batch_payout_idempotent_replay() {
     let idempotency_key = String::from_str(&env, "batch-payout-001");
 
     // First batch payout
-    let data1 =
-        client.batch_payout_idempotent(&idempotency_key, &recipients, &amounts);
+    let data1 = client.batch_payout_idempotent(&idempotency_key, &recipients, &amounts);
     let balance_after_first = token_client.balance(&client.address);
     assert_eq!(data1.remaining_balance, 7000);
     assert_eq!(data1.payout_history.len(), 2);
 
     // Replay with same key - should not execute again
-    let data2 =
-        client.batch_payout_idempotent(&idempotency_key, &recipients, &amounts);
+    let data2 = client.batch_payout_idempotent(&idempotency_key, &recipients, &amounts);
     let balance_after_replay = token_client.balance(&client.address);
 
     // Balance should be the same (no double payout)
@@ -591,16 +588,14 @@ fn test_batch_payout_idempotent_replay_different_params() {
     let original_amounts = vec![&env, 1_000i128, 2_000i128];
     let key = String::from_str(&env, "batch-replay-different-params");
 
-    let first =
-        client.batch_payout_idempotent(&key, &original_recipients, &original_amounts);
+    let first = client.batch_payout_idempotent(&key, &original_recipients, &original_amounts);
     let escrow_balance = token_client.balance(&client.address);
     let history = first.payout_history.clone();
 
     let other_recipient = Address::generate(&env);
     let replay_recipients = vec![&env, other_recipient.clone()];
     let replay_amounts = vec![&env, 5_000i128];
-    let replay =
-        client.batch_payout_idempotent(&key, &replay_recipients, &replay_amounts);
+    let replay = client.batch_payout_idempotent(&key, &replay_recipients, &replay_amounts);
 
     assert_eq!(replay.remaining_balance, first.remaining_balance);
     assert_eq!(replay.payout_history, history);

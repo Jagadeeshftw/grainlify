@@ -1545,15 +1545,15 @@ pub mod traits {
     }
 }
 
-mod identity_test;
-mod test;
-#[cfg(test)]
-mod test_ownership_transfer;
 #[cfg(test)]
 mod delegate_test;
+mod identity_test;
+mod test;
 #[cfg(test)]
 mod test_labels;
 #[cfg(test)]
 mod test_max_counts;
+#[cfg(test)]
+mod test_ownership_transfer;
 #[cfg(test)]
 mod test_search;

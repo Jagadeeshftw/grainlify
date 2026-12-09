@@ -4,9 +4,7 @@
 //! without requiring a full insurance or reserve pool implementation.
 
 use crate::hooks::{HookCall, HookEventType};
-use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, Env, String, Symbol, Vec,
-};
+use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Env, String, Symbol, Vec};
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -52,19 +50,19 @@ impl MockHook {
     /// Handle hook call from escrow contract
     pub fn handle_hook(env: Env, call: HookCall) -> Result<(), MockHookError> {
         let key = Symbol::new(&env, "mock_stats");
-        let mut stats: MockHookStats = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .unwrap_or(MockHookStats {
-                calls_received: 0,
-                last_event: call.event_type,
-                last_bounty_id: 0,
-                last_amount: 0,
-                last_timestamp: 0,
-                should_fail: false,
-                fail_message: String::from_str(&env, "Mock hook failure"),
-            });
+        let mut stats: MockHookStats =
+            env.storage()
+                .persistent()
+                .get(&key)
+                .unwrap_or(MockHookStats {
+                    calls_received: 0,
+                    last_event: call.event_type,
+                    last_bounty_id: 0,
+                    last_amount: 0,
+                    last_timestamp: 0,
+                    should_fail: false,
+                    fail_message: String::from_str(&env, "Mock hook failure"),
+                });
 
         // Update statistics
         stats.calls_received += 1;

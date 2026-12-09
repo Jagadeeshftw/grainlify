@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod network_config_tests {
-    use soroban_sdk::{testutils::Address as _, Address, Env, String};
     use crate::{GrainlifyContract, GrainlifyContractClient};
+    use soroban_sdk::{testutils::Address as _, Address, Env, String};
 
     #[test]
     fn test_network_initialization() {
@@ -14,16 +14,16 @@ mod network_config_tests {
         let admin = Address::generate(&env);
         let chain_id = String::from_str(&env, "stellar");
         let network_id = String::from_str(&env, "testnet");
-        
+
         client.init_with_network(&admin, &chain_id, &network_id);
 
         // Verify initialization
         assert_eq!(client.get_version(), 2);
-        
+
         // Verify network configuration
         let retrieved_chain = client.get_chain_id();
         let retrieved_network = client.get_network_id();
-        
+
         assert_eq!(retrieved_chain, Some(chain_id));
         assert_eq!(retrieved_network, Some(network_id));
     }
@@ -39,7 +39,7 @@ mod network_config_tests {
         let admin = Address::generate(&env);
         let chain_id = String::from_str(&env, "ethereum");
         let network_id = String::from_str(&env, "mainnet");
-        
+
         client.init_with_network(&admin, &chain_id, &network_id);
 
         // Test tuple getter
@@ -64,7 +64,7 @@ mod network_config_tests {
 
         // First initialization should succeed
         client.init_with_network(&admin1, &chain_id, &network_id);
-        
+
         // Second initialization should panic
         client.init_with_network(&admin2, &chain_id, &network_id);
     }
@@ -78,10 +78,10 @@ mod network_config_tests {
         let client = GrainlifyContractClient::new(&env, &contract_id);
 
         let admin = Address::generate(&env);
-        
+
         // Legacy init should still work (without network config)
         client.init_admin(&admin);
-        
+
         // Network info should be None for legacy initialization
         assert_eq!(client.get_chain_id(), None);
         assert_eq!(client.get_network_id(), None);

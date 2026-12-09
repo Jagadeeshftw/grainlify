@@ -340,7 +340,9 @@ fn test_negative_partial_release_rejected() {
     let s = Setup::new();
     s.lock(11, 100_i128);
 
-    let res = s.escrow.try_partial_release(&11, &s.contributor, &(-1_i128));
+    let res = s
+        .escrow
+        .try_partial_release(&11, &s.contributor, &(-1_i128));
     assert_eq!(res, Err(Ok(Error::InvalidAmount)));
 }
 

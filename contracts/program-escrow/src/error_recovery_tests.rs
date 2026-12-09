@@ -688,7 +688,13 @@ fn test_full_circuit_breaker_lifecycle() {
     env.as_contract(&contract_id, || {
         // Phase 5: Failure in HalfOpen
         let prog = String::from_str(&env, "TestProg");
-        record_failure(&env, prog.clone(), symbol_short!("op"), ERR_TRANSFER_FAILED, None);
+        record_failure(
+            &env,
+            prog.clone(),
+            symbol_short!("op"),
+            ERR_TRANSFER_FAILED,
+            None,
+        );
         assert_eq!(get_state(&env), CircuitState::Open);
         assert_eq!(check_and_allow(&env), Err(ERR_CIRCUIT_OPEN));
     });

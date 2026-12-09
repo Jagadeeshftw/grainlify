@@ -295,11 +295,11 @@ mod error_recovery_tests;
 mod malicious_reentrant;
 mod reentrancy_tests;
 #[cfg(test)]
+mod test_circuit_breaker_audit;
+#[cfg(test)]
 mod test_circuit_breaker_enforcement;
 #[cfg(test)]
 mod test_circuit_breaker_threshold;
-#[cfg(test)]
-mod test_circuit_breaker_audit;
 // #[cfg(test)] mod test_dispute_resolution; // pre-existing breakage
 mod fot_routing;
 mod reputation;
@@ -339,11 +339,11 @@ mod test_reputation;
 // fee-config rounding primitives.  All submodules are cfg(test)-gated
 // and live under `src/tests/`; see `src/tests/mod.rs` for the entry point.
 #[cfg(test)]
-mod tests;
+mod test_full_lifecycle;
 #[cfg(test)]
 mod test_lifecycle;
 #[cfg(test)]
-mod test_full_lifecycle;
+mod tests;
 
 #[cfg(test)]
 mod test_lifecycle_dwell_time;

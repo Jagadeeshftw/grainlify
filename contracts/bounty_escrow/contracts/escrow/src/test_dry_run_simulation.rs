@@ -1,4 +1,3 @@
-
 //! Tests for dry-run simulation entrypoints (Issue #567).
 //!
 //! Each test verifies that the simulation function returns the same

@@ -222,8 +222,7 @@ fn test_idempotency_key_operation_isolation() {
     let idempotency_key = String::from_str(&env, "batch-replay-test");
 
     // First batch payout
-    let data1 =
-        client.batch_payout_idempotent(&idempotency_key, &recipients, &amounts);
+    let data1 = client.batch_payout_idempotent(&idempotency_key, &recipients, &amounts);
     let balance_after_first = token_client.balance(&client.address);
     assert_eq!(data1.remaining_balance, 7000);
 
@@ -382,7 +381,10 @@ fn test_batch_atomicity_length_mismatch_no_partial_transfer() {
     );
     assert!(result.is_err(), "length mismatch must be rejected");
     assert_eq!(client.get_remaining_balance(), 10_000);
-    assert_eq!(client.get_program_info().payout_history, before.payout_history);
+    assert_eq!(
+        client.get_program_info().payout_history,
+        before.payout_history
+    );
     assert_eq!(token_client.balance(&client.address), escrow_balance);
     assert_eq!(token_client.balance(&r1), 0);
 }
@@ -409,7 +411,10 @@ fn test_batch_atomicity_exceeds_max_batch_size() {
         "batch exceeding MAX_BATCH_SIZE must be rejected"
     );
     assert_eq!(client.get_remaining_balance(), total);
-    assert_eq!(client.get_program_info().payout_history, before.payout_history);
+    assert_eq!(
+        client.get_program_info().payout_history,
+        before.payout_history
+    );
     assert_eq!(token_client.balance(&client.address), escrow_balance);
     for recipient in recipients.iter() {
         assert_eq!(token_client.balance(&recipient), 0);

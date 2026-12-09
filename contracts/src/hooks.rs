@@ -37,19 +37,19 @@ use soroban_sdk::{
 #[contracttype]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum HookEventType {
-    DisputeOpened = 0,    // Dispute initiated on a bounty
-    LargeRelease = 1,     // Single or batch release exceeds threshold
-    Refund = 2,           // Funds refunded to depositor
-    DisputeResolved = 3,  // Dispute resolved (approved/denied)
+    DisputeOpened = 0,   // Dispute initiated on a bounty
+    LargeRelease = 1,    // Single or batch release exceeds threshold
+    Refund = 2,          // Funds refunded to depositor
+    DisputeResolved = 3, // Dispute resolved (approved/denied)
 }
 
 /// Refund reason enumeration
 #[contracttype]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum RefundReason {
-    Expired = 0,     // Claim deadline passed
-    Cancelled = 1,   // Cancelled by authorized user
-    Disputed = 2,    // Dispute outcome resulted in refund
+    Expired = 0,       // Claim deadline passed
+    Cancelled = 1,     // Cancelled by authorized user
+    Disputed = 2,      // Dispute outcome resulted in refund
     ErrorRecovery = 3, // Error recovery mechanism
 }
 
@@ -71,8 +71,8 @@ pub struct DisputeOpenedHook {
     pub bounty_id: u64,
     pub disputer: Address,
     pub amount: i128,
-    pub reason: String,       // Dispute reason
-    pub deadline: u64,        // Dispute resolution deadline
+    pub reason: String, // Dispute reason
+    pub deadline: u64,  // Dispute resolution deadline
     pub timestamp: u64,
 }
 
@@ -84,8 +84,8 @@ pub struct LargeReleaseHook {
     pub bounty_id: u64,
     pub recipient: Address,
     pub amount: i128,
-    pub release_count: u32,   // Number of recipients in batch
-    pub threshold: i128,      // Threshold that triggered hook
+    pub release_count: u32, // Number of recipients in batch
+    pub threshold: i128,    // Threshold that triggered hook
     pub timestamp: u64,
 }
 
@@ -107,7 +107,7 @@ pub struct RefundHook {
 pub struct DisputeResolvedHook {
     pub version: u32,
     pub bounty_id: u64,
-    pub outcome: String,      // Approved, Denied, Partial
+    pub outcome: String, // Approved, Denied, Partial
     pub amount_released: i128,
     pub amount_refunded: i128,
     pub timestamp: u64,
@@ -145,9 +145,7 @@ pub const HOOK_EVENT_VERSION: u32 = 1;
 
 /// Get configured hook address
 pub fn get_hook_address(env: &Env) -> Option<Address> {
-    env.storage()
-        .instance()
-        .get(&HookDataKey::HookAddress)
+    env.storage().instance().get(&HookDataKey::HookAddress)
 }
 
 /// Set hook address (for internal use by contracts)
@@ -157,10 +155,8 @@ pub fn set_hook_address_internal(env: &Env, hook_address: Option<Address>) {
             env.storage()
                 .instance()
                 .set(&HookDataKey::HookAddress, &addr);
-            env.events().publish(
-                (symbol_short!("hook_cfg"),),
-                (symbol_short!("set"), addr),
-            );
+            env.events()
+                .publish((symbol_short!("hook_cfg"),), (symbol_short!("set"), addr));
         }
         None => {
             env.storage().instance().remove(&HookDataKey::HookAddress);
@@ -232,7 +228,13 @@ pub fn call_dispute_opened_hook(
     );
 
     // Attempt hook call (best-effort)
-    _execute_hook_call(env, &hook_addr, HookEventType::DisputeOpened, bounty_id, amount);
+    _execute_hook_call(
+        env,
+        &hook_addr,
+        HookEventType::DisputeOpened,
+        bounty_id,
+        amount,
+    );
 }
 
 /// Call large release hook (best-effort)
@@ -277,7 +279,13 @@ pub fn call_large_release_hook(
         event.clone(),
     );
 
-    _execute_hook_call(env, &hook_addr, HookEventType::LargeRelease, bounty_id, amount);
+    _execute_hook_call(
+        env,
+        &hook_addr,
+        HookEventType::LargeRelease,
+        bounty_id,
+        amount,
+    );
 }
 
 /// Call refund hook (best-effort)
@@ -339,8 +347,13 @@ pub fn call_dispute_resolved_hook(
         event.clone(),
     );
 
-    _execute_hook_call(env, &hook_addr, HookEventType::DisputeResolved, bounty_id, 
-                       amount_released + amount_refunded);
+    _execute_hook_call(
+        env,
+        &hook_addr,
+        HookEventType::DisputeResolved,
+        bounty_id,
+        amount_released + amount_refunded,
+    );
 }
 
 /// Internal helper - execute hook call with error handling

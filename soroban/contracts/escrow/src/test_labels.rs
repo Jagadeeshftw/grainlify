@@ -78,7 +78,10 @@ fn test_update_labels_allows_depositor_or_admin() {
 
     let admin_labels = vec![&env, String::from_str(&env, "payroll")];
     let updated_by_admin = client.update_labels(&admin, &9, &admin_labels);
-    assert_eq!(updated_by_admin.labels.get(0).unwrap(), String::from_str(&env, "payroll"));
+    assert_eq!(
+        updated_by_admin.labels.get(0).unwrap(),
+        String::from_str(&env, "payroll")
+    );
 
     let outsider = Address::generate(&env);
     let denied = client.try_update_labels(&outsider, &9, &admin_labels);
@@ -104,9 +107,13 @@ fn test_restricted_escrow_labels_are_enforced() {
     client.lock_funds_with_labels(&depositor, &20, &1_000, &deadline, &allowed_labels);
 
     let denied_labels = vec![&env, String::from_str(&env, "milestone-1")];
-    let denied = client.try_lock_funds_with_labels(&depositor, &21, &1_000, &deadline, &denied_labels);
+    let denied =
+        client.try_lock_funds_with_labels(&depositor, &21, &1_000, &deadline, &denied_labels);
     assert!(denied.is_err());
 
     let admin_update = client.update_labels(&admin, &20, &allowed_labels);
-    assert_eq!(admin_update.labels.get(0).unwrap(), String::from_str(&env, "payroll"));
+    assert_eq!(
+        admin_update.labels.get(0).unwrap(),
+        String::from_str(&env, "payroll")
+    );
 }
