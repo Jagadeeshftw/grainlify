@@ -255,8 +255,6 @@ jobs:
           sha256sum /tmp/pass1/${{ matrix.expected_wasm }} > /tmp/pass1.sha256
           echo "Pass 1 checksum:"
           cat /tmp/pass1.sha256
-            --release \
-            --locked
 
       - name: Pass 2 — Clean and Rebuild ${{ matrix.name }}
         run: |

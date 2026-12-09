@@ -18,33 +18,26 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MANIFEST="$ROOT_DIR/contracts/bounty_escrow/Cargo.toml"
 PROGRAM_ESCROW_MANIFEST="$ROOT_DIR/contracts/program-escrow/Cargo.toml"
 
-echo "==> [1/5] Workspace tests (host target)"
-cargo test --manifest-path "$MANIFEST" --workspace
-
-echo "==> [2/5] Storage-key collision audit (grainlify-contracts)"
-echo "==> [1/4] Workspace tests (host target)"
-cargo test --manifest-path "$MANIFEST" --workspace
-
-echo "==> [2/4] Storage-key collision audit (grainlify-contracts)"
 WASM_DIR="$ROOT_DIR/contracts/bounty_escrow/target/wasm32-unknown-unknown/release"
 WASM_FILE="$WASM_DIR/bounty_escrow.wasm"
 ANALYTICS_SIZE_FILE="$ROOT_DIR/contracts/bounty_escrow/docs/analytics_wasm_size.md"
 
-echo "==> [1/5] Workspace tests (host target) – includes analytics & monitoring suite"
+# Each gate runs exactly once (earlier merges had duplicated the workspace test
+# run several times over).
+
+echo "==> [1/12] Clippy lint check (bounty_escrow workspace)"
+cargo clippy --manifest-path "$MANIFEST" --workspace --all-targets -- -D warnings
+
+echo "==> [2/12] Workspace tests (host target) – includes analytics & monitoring suite"
 cargo test --manifest-path "$MANIFEST" --workspace
 
-echo "==> [2/5] Storage-key collision audit (grainlify-contracts)"
-echo "==> [1/4] Workspace tests (host target)"
-cargo test --manifest-path "$MANIFEST" --workspace
-
-echo "==> [2/4] Storage-key collision audit (grainlify-contracts)"
-echo "==> [2/5] Storage-key collision audit (grainify-contracts)"
+echo "==> [3/12] Storage-key collision audit (grainlify-contracts)"
 # `contracts/` used to belong to no workspace, so its storage-collision audit
 # was never built. It is now a workspace of its own and is exercised here, which
 # pins the audit to a check that runs on every pull request.
 cargo test --manifest-path "$ROOT_DIR/contracts/Cargo.toml" -p grainlify-contracts
 
-echo "==> [3/5] Facade conformance — view-facade (issue #1870)"
+echo "==> [4/12] Facade conformance — view-facade (issue #1870)"
 # Each facade's cross-contract conformance gate is its own integration test
 # target so it runs independently of the crate's legacy `#[cfg(test)]` unit
 # modules (which are maintained separately and are not part of this gate).
@@ -53,45 +46,29 @@ cargo test \
   --test conformance \
   --test dependency_gating
 
-echo "==> [4/5] Facade conformance — escrow-view-facade (issue #1870)"
+echo "==> [5/12] Facade conformance — escrow-view-facade (issue #1870)"
 cargo test \
   --manifest-path "$ROOT_DIR/contracts/escrow-view-facade/Cargo.toml" \
   --test conformance \
   --test dependency_gating
 
-echo "==> [5/5] Deployable wasm release build"
-echo "==> [1/3] Clippy lint check"
-cargo clippy --manifest-path "$MANIFEST" --workspace --all-targets -- -D warnings
+echo "==> [6/12] Token allowlist + FoT routing suites (program-escrow)"
+cargo test --manifest-path "$PROGRAM_ESCROW_MANIFEST" -- test_token_allowlist test_fot_routing
 
-echo "==> [2/3] Workspace tests (host target)"
-cargo test --manifest-path "$MANIFEST" --workspace
-
-echo "==> [3/3] Deployable wasm release build"
-echo "==> [1/3] Workspace tests (host target)"
-cargo test --manifest-path "$MANIFEST" --workspace
-
-echo "==> [2/3] Deployable wasm release build"
-echo "==> [3/4] Token allowlist + FoT routing suites (program-escrow)"
-cargo test --manifest-path "$ROOT_DIR/contracts/program-escrow/Cargo.toml" -- test_token_allowlist test_fot_routing
-
-echo "==> [4/4] Deployable wasm release build"
-echo "==> [1/3] Workspace tests (host target)"
-cargo test --manifest-path "$MANIFEST" --workspace
-
-echo "==> [2/3] Program escrow payout-splits suite (host target)"
+echo "==> [7/12] Program escrow payout-splits suite (host target)"
 cargo test --manifest-path "$PROGRAM_ESCROW_MANIFEST" --lib test_payout_splits
 
-echo "==> [3/3] Deployable wasm release build"
-echo "==> [3/4] Program escrow reentrancy guard tests"
-cargo test --locked --manifest-path "$ROOT_DIR/contracts/program-escrow/Cargo.toml" reentrancy_tests::
+echo "==> [8/12] Program escrow reentrancy guard tests"
+cargo test --locked --manifest-path "$PROGRAM_ESCROW_MANIFEST" reentrancy_tests::
 
-echo "==> [4/4] Deployable wasm release build"
-cargo build --manifest-path "$MANIFEST" --workspace --target wasm32-unknown-unknown --release
+echo "==> [9/12] program-escrow + escrow batch suites"
+# The batch suites also run as their own job in contracts-ci.yml.
+bash "$ROOT_DIR/contracts/scripts/ci-batch-tests.sh"
 
-echo "==> [3/3] Feature-flag matrix & facade assertion gates (issue #1885)"
+echo "==> [9b/12] Feature-flag matrix & facade assertion gates (issue #1885)"
 bash "$ROOT_DIR/contracts/scripts/check-feature-matrix.sh"
 
-echo "==> [3/5] Deployable wasm release build (full, WITH analytics surface)"
+echo "==> [10/12] Deployable wasm release build (full, WITH analytics surface)"
 cargo build --manifest-path "$MANIFEST" --workspace --target wasm32-unknown-unknown --release
 
 WASM_WITH=""
@@ -102,7 +79,7 @@ else
   echo "    WARNING: $WASM_FILE not found – skipping size measurement"
 fi
 
-echo "==> [4/5] Wasm release build (WITHOUT analytics – compile-flag stub)"
+echo "==> [11/12] Wasm release build (WITHOUT analytics – compile-flag stub)"
 # We measure the size contribution of the analytics surface by building with
 # the 'no_analytics' cfg flag.  That flag gates all analytics entry points
 # behind cfg(not(feature = "no_analytics")) in the contract, allowing a
@@ -127,7 +104,7 @@ else
   echo "    INFO: 'no_analytics' feature not defined – recording full-build size only."
 fi
 
-echo "==> [5/5] Record wasm size contribution of analytics surface"
+echo "==> [12/12] Record wasm size contribution of analytics surface"
 mkdir -p "$(dirname "$ANALYTICS_SIZE_FILE")"
 {
   echo "# Analytics Surface – Wasm Size Contribution"
@@ -176,15 +153,3 @@ mkdir -p "$(dirname "$ANALYTICS_SIZE_FILE")"
 
 echo "    Size report written to: $ANALYTICS_SIZE_FILE"
 echo "==> All contract CI gates passed."
-echo "==> [3/5] program-escrow + escrow batch suites"
-# Delegates to a dedicated script rather than inlining the module list. The
-# batch suites also run as their own job in contracts-ci.yml, because this
-# script currently aborts at step 1 on pre-existing bounty-escrow failures
-# unrelated to batching — which would mean a batch gate inlined here never
-# actually ran on a pull request.
-bash "$ROOT_DIR/contracts/scripts/ci-batch-tests.sh"
-
-echo "==> [4/5] Deployable wasm release build"
-cargo build --manifest-path "$MANIFEST" --workspace --target wasm32-unknown-unknown --release
-
-echo "==> [5/5] All contract CI gates passed."
