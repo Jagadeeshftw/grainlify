@@ -61,12 +61,7 @@ fn slice_ids(env: &Env, ids: &Vec<u64>, offset: u32, limit: u32) -> Vec<u64> {
 }
 
 /// Paginated bounty ids for a single escrow status.
-pub(crate) fn status_ids(
-    env: &Env,
-    status: EscrowStatus,
-    offset: u32,
-    limit: u32,
-) -> Vec<u64> {
+pub(crate) fn status_ids(env: &Env, status: EscrowStatus, offset: u32, limit: u32) -> Vec<u64> {
     let Some((offset, limit)) = page_window(offset, limit) else {
         return Vec::new(env);
     };
@@ -143,13 +138,10 @@ fn scan_filtered(
 
     let needed = offset as u64 + limit as u64;
     let mut matches_seen = 0u64;
-    let mut scanned = 0u32;
-
-    for id in index_ids.iter() {
+    for (scanned, id) in (0u32..).zip(index_ids.iter()) {
         if scanned >= MAX_FILTER_SCAN_ENTRIES || matches_seen >= needed {
             break;
         }
-        scanned += 1;
         // Anonymous escrows and orphaned entries have no `Escrow` record.
         let Some(escrow) = env
             .storage()

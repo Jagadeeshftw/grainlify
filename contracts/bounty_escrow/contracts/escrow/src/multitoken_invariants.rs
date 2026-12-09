@@ -286,7 +286,7 @@ pub(crate) fn verify_state_page(
         return VerificationReport {
             healthy: false,
             complete: true,
-            next_cursor: None,
+            next_cursor: state.clone(),
             page_size: 0,
             escrow_count,
             sum_remaining,
@@ -411,16 +411,12 @@ pub(crate) fn verify_state_page(
             "INV-2: Sum of remaining != contract balance",
         ));
     }
-    let next_cursor = if complete {
-        None
-    } else {
-        Some(VerificationCursor {
-            offset: end,
-            sum_remaining,
-            per_escrow_failures,
-            orphaned_index_entries,
-            refund_inconsistencies,
-        })
+    let next_cursor = VerificationCursor {
+        offset: end,
+        sum_remaining,
+        per_escrow_failures,
+        orphaned_index_entries,
+        refund_inconsistencies,
     };
 
     VerificationReport {

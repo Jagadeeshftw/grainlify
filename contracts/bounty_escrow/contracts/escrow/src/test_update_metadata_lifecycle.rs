@@ -928,7 +928,7 @@ fn test_update_metadata_driving_all_states_matrix() {
         let bounty_id = 200 + idx as u64;
         let amount = 10_000 + (idx as i128) * 1_000;
 
-        let escrow_before = setup.setup_escrow_in_state(bounty_id, amount, case.status.clone());
+        let escrow_before = setup.setup_escrow_in_state(bounty_id, amount, case.status);
         assert_eq!(
             escrow_before.status, case.status,
             "Failed establishing state for {}",

@@ -1,10 +1,12 @@
+#![allow(clippy::module_inception)]
+
 #[cfg(test)]
 mod test_conditional_refund {
     use crate::{
         BountyEscrowContract, BountyEscrowContractClient, DisputeReason, Error, EscrowStatus,
     };
     use soroban_sdk::{
-        testutils::{Address as _, Ledger},
+        testutils::{Address as _, Events as _, Ledger},
         token, Address, Env, IntoVal,
     };
 
@@ -26,7 +28,9 @@ mod test_conditional_refund {
         let depositor = Address::generate(&env);
         let oracle = Address::generate(&env);
 
-        let token_id = env.register_stellar_asset_contract_v2(admin.clone());
+        let token_id = env
+            .register_stellar_asset_contract_v2(admin.clone())
+            .address();
         let token_admin = token::StellarAssetClient::new(&env, &token_id);
 
         let contract_id = env.register_contract(None, BountyEscrowContract);
@@ -57,9 +61,8 @@ mod test_conditional_refund {
 
     fn refund_event(s: &Setup) -> crate::events::FundsRefunded {
         for (_, topics, data) in s.env.events().all().iter() {
-            if topics.get(0).unwrap().into_val(&s.env)
-                == soroban_sdk::symbol_short!("f_ref").into_val(&s.env)
-            {
+            let topic: soroban_sdk::Symbol = topics.get(0).unwrap().into_val(&s.env);
+            if topic == soroban_sdk::symbol_short!("f_ref") {
                 return data.into_val(&s.env);
             }
         }
@@ -75,7 +78,7 @@ mod test_conditional_refund {
         client(&s).set_oracle(&s.oracle, &true);
         client(&s).oracle_refund(&1u64, &s.oracle);
 
-        let escrow = client(&s).get_escrow_info(&1u64).unwrap();
+        let escrow = client(&s).get_escrow_info(&1u64);
         assert_eq!(escrow.status, EscrowStatus::Refunded);
         assert_eq!(escrow.remaining_amount, 0);
         // Verify trigger type in history
@@ -163,7 +166,7 @@ mod test_conditional_refund {
         // Any address (not admin, not depositor) can trigger
         client(&s).auto_refund(&1u64);
 
-        let escrow = client(&s).get_escrow_info(&1u64).unwrap();
+        let escrow = client(&s).get_escrow_info(&1u64);
         assert_eq!(escrow.status, EscrowStatus::Refunded);
         assert_eq!(escrow.remaining_amount, 0);
         assert_eq!(
@@ -260,7 +263,7 @@ mod test_conditional_refund {
             .set_timestamp(s.env.ledger().timestamp() + 600);
         client(&s).auto_refund(&1u64);
 
-        let escrow = client(&s).get_escrow_info(&1u64).unwrap();
+        let escrow = client(&s).get_escrow_info(&1u64);
         assert_eq!(
             refund_event(&s).trigger_type,
             crate::events::RefundTriggerType::DeadlineExpired
@@ -274,7 +277,7 @@ mod test_conditional_refund {
         client(&s).set_oracle(&s.oracle, &true);
         client(&s).oracle_refund(&1u64, &s.oracle);
 
-        let escrow = client(&s).get_escrow_info(&1u64).unwrap();
+        let escrow = client(&s).get_escrow_info(&1u64);
         assert_eq!(
             refund_event(&s).trigger_type,
             crate::events::RefundTriggerType::OracleAttestation
@@ -289,7 +292,7 @@ mod test_conditional_refund {
         client(&s).approve_refund(&1u64, &1_000i128, &s.depositor, &crate::RefundMode::Full);
         client(&s).refund(&1u64);
 
-        let escrow = client(&s).get_escrow_info(&1u64).unwrap();
+        let escrow = client(&s).get_escrow_info(&1u64);
         assert_eq!(
             refund_event(&s).trigger_type,
             crate::events::RefundTriggerType::AdminApproval

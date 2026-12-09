@@ -52,9 +52,9 @@ mod test_boundary_edge_cases;
 // #[cfg(test)] mod test_deterministic_randomness;
 // #[cfg(test)] mod test_multi_region_treasury;
 #[cfg(test)]
-mod test_rbac;
-#[cfg(test)]
 mod test_multi_region_treasury;
+#[cfg(test)]
+mod test_rbac;
 // #[cfg(test)] mod test_rbac;
 // Analytics & monitoring suite – enabled by issue #1882 (all referenced
 // functions are now implemented).
@@ -291,8 +291,16 @@ pub enum Error {
     FeeRoutingLocked = 60,
     /// Returned when attempting to mutate an archived escrow
     EscrowArchived = 61,
+    /// Returned when a claim ticket has been revoked and can no longer be redeemed or revoked.
+    TicketInvalid = 62,
     /// Returned when a queued admin action does not exist.
-    ActionNotFound = 62,
+    ActionNotFound = 63,
+    /// No oracle is configured, or the configured oracle is disabled.
+    OracleNotConfigured = 64,
+    /// The caller does not match the configured oracle address.
+    CallerNotOracle = 65,
+    /// This bounty has already been refunded through the oracle path.
+    OracleRefundAlreadyProcessed = 66,
 }
 
 /// Timelock-specific error aliases.
@@ -309,14 +317,6 @@ impl Error {
     pub const InvalidPayload: Error = Error::BountyNotFound;
     pub const DelayBelowMinimum: Error = Error::FundsNotLocked;
     pub const DelayAboveMaximum: Error = Error::RouterNotConfigured;
-    /// Returned when a claim ticket has been revoked and can no longer be redeemed or revoked.
-    TicketInvalid = 62,
-    /// No oracle is configured, or the configured oracle is disabled.
-    OracleNotConfigured = 62,
-    /// The caller does not match the configured oracle address.
-    CallerNotOracle = 63,
-    /// This bounty has already been refunded through the oracle path.
-    OracleRefundAlreadyProcessed = 64,
 }
 
 /// Minimum persistent-storage TTLs, measured in ledgers.
@@ -766,8 +766,13 @@ pub struct VerificationReport {
     pub healthy: bool,
     /// False until the final escrow index entry has been checked.
     pub complete: bool,
-    /// Cursor for the next page, or `None` when the audit is complete.
-    pub next_cursor: Option<VerificationCursor>,
+    /// Cursor to pass (as `Some(next_cursor)`) to the next `verify_state` call.
+    /// Only meaningful while `complete` is false; once the audit is complete
+    /// it holds the final accumulated totals.
+    ///
+    /// Not an `Option`: soroban-sdk 21's `#[contracttype]` cannot convert an
+    /// `Option<user struct>` field to `ScVal`, which breaks the test client.
+    pub next_cursor: VerificationCursor,
     /// Number of index entries checked by this page.
     pub page_size: u32,
     /// Total number of escrow IDs in the index.
@@ -1542,7 +1547,7 @@ impl BountyEscrowContract {
     /// Audit stored escrow invariants in bounded pages.
     ///
     /// Each call inspects at most 20 escrow IDs. Start with `None`, then pass
-    /// each returned `next_cursor` into the next call until it is `None`. The
+    /// `Some(report.next_cursor)` into the next call until `report.complete`. The
     /// final page reports whether accumulated active escrow liabilities equal
     /// the contract's token balance. This method only reads storage and token
     /// state. Callers must pass cursors through unchanged; cursor state carries
@@ -2198,11 +2203,7 @@ impl BountyEscrowContract {
 
 impl BountyEscrowContract {
     /// Internal storage writer shared by state-changing paths and test fixtures.
-    pub(crate) fn write_escrow(
-        env: &Env,
-        bounty_id: u64,
-        escrow: &Escrow,
-    ) -> Result<(), Error> {
+    pub(crate) fn write_escrow(env: &Env, bounty_id: u64, escrow: &Escrow) -> Result<(), Error> {
         // Keep the status secondary index in sync before the record is
         // overwritten; `sync_status` reads the previously stored status.
         crate::index::sync_status(env, bounty_id, escrow.status);
@@ -2597,7 +2598,7 @@ mod escrow_status_transition_tests {
             let bounty_id = 99;
             let amount = 1000;
 
-            setup.setup_escrow_in_state(case.from.clone(), bounty_id, amount);
+            setup.setup_escrow_in_state(case.from, bounty_id, amount);
             if let TransitionAction::Refund = case.action {
                 setup
                     .env
@@ -3821,11 +3822,11 @@ mod test_batch_lock_funds_soa_lifecycle;
 #[cfg(test)]
 mod test_deadline_variants;
 #[cfg(test)]
-mod test_refund_boundaries;
-#[cfg(test)]
 mod test_dry_run_simulation;
 #[cfg(test)]
 mod test_e2e_upgrade_with_pause;
+#[cfg(test)]
+mod test_refund_boundaries;
 // #[cfg(test)] mod test_escrow_expiry;
 // #[cfg(test)] mod test_max_counts;
 // Query-filter suite – enabled by issue #1882 (all referenced functions now
@@ -3837,13 +3838,13 @@ mod test_e2e_upgrade_with_pause;
 // #[cfg(test)] mod test_recurring_locks;
 // #[cfg(test)] mod test_sandbox;
 #[cfg(test)]
+mod test_capability_tokens;
+#[cfg(test)]
 mod test_serialization_compatibility;
 #[cfg(test)]
 mod test_status_transitions;
 #[cfg(test)]
 mod test_upgrade_scenarios;
-#[cfg(test)]
-mod test_capability_tokens;
 
 /// Privacy-leak regression tests for anonymous-lock query paths (issue #1466).
 #[cfg(test)]
@@ -3882,6 +3883,3 @@ pub trait Router {
 
     fn get_amounts_out(env: Env, amount_in: i128, path: Vec<Address>) -> Vec<i128>;
 }
-
-#[cfg(test)]
-mod test_batch_lock_funds_soa_lifecycle;

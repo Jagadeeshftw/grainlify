@@ -18,6 +18,8 @@
 //   4. Events are emitted for each distribution
 //   5. Backward compatibility with single recipient mode
 
+#![allow(clippy::module_inception)]
+
 #[cfg(test)]
 mod test_multi_region_treasury {
     use crate::{BountyEscrowContract, BountyEscrowContractClient, TreasuryDestination};

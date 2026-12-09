@@ -57,7 +57,11 @@
       "SlippageExceeded": 59,
       "FeeRoutingLocked": 60,
       "EscrowArchived": 61,
-      "TicketInvalid": 62
+      "TicketInvalid": 62,
+      "ActionNotFound": 63,
+      "OracleNotConfigured": 64,
+      "CallerNotOracle": 65,
+      "OracleRefundAlreadyProcessed": 66
     },
     "contracts/grainlify-core/src/asset.rs::AssetIdError": {
       "MustBeContractAddress": 200,
@@ -151,6 +155,7 @@
       "RateLimitExceeded": 18,
       "InvalidPaginationLimit": 19,
       "PaginationLimitExceedsMax": 20,
+      "IdempotencyKeyInvalid": 21,
       "ProgramInitFailed": 100,
       "NoAuthorizedPayoutKey": 101,
       "DelegateNotSet": 102,
@@ -289,6 +294,9 @@
       "BatchReceiptNotFound": 414,
       "IdempotencyKeyConflict": 415,
       "IdempotencyKeyInvalid": 416
+    },
+    "contracts/src/mock_hook.rs::MockHookError": {
+      "ConfiguredFailure": 1
     },
     "contracts/view-facade/src/types.rs::FacadeError": {
       "AlreadyInitialized": 1,

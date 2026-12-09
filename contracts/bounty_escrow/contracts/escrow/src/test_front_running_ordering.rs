@@ -1,10 +1,3 @@
-use super::*;
-use soroban_sdk::testutils::Ledger;
-use soroban_sdk::{
-    testutils::{Address as _, LedgerInfo},
-    token, Address, Env,
-};
-
 //! Race-model tests for front-running-sensitive escrow actions.
 //!
 //! # Assumptions
@@ -25,6 +18,13 @@ use soroban_sdk::{
 //!   `Error::FundsNotLocked` (once any refund has executed, funds cannot be released).
 //! - `Released` / `Refunded` (terminal): all subsequent `release_funds`, `partial_release`,
 //!   `approve_refund`, and `refund` calls fail with `Error::FundsNotLocked`.
+
+use super::*;
+use soroban_sdk::testutils::Ledger;
+use soroban_sdk::{
+    testutils::{Address as _, LedgerInfo},
+    token, Address, Env,
+};
 
 fn create_token_contract<'a>(
     env: &Env,

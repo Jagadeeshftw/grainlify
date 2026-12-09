@@ -607,7 +607,7 @@ fn test_emergency_withdraw() {
 
     // Pause contract
     client.set_paused(&Some(true), &Some(true), &Some(true), &None);
-    assert_eq!(is_paused(&client), true);
+    assert!(is_paused(&client));
 
     // Call emergency_withdraw (it will fail gracefully if no funds)
     // The important thing is that it's callable when paused
@@ -615,5 +615,5 @@ fn test_emergency_withdraw() {
     client.emergency_withdraw(&emergency_recipient);
 
     // Verify pause state still true
-    assert_eq!(is_paused(&client), true);
+    assert!(is_paused(&client));
 }
