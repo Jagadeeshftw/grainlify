@@ -213,7 +213,7 @@ fn test_idempotency_key_none_provided() {
 fn test_idempotency_key_operation_isolation() {
     let env = Env::default();
     let (client, admin, token_id, token_admin) = setup_program(&env, 1000_0000000);
-    let token_client = token::Client::new(&env, &token_id);
+    let token_client = token::Client::new(&env, &token_id.address);
 
     let recipient1 = Address::generate(&env);
     let recipient2 = Address::generate(&env);

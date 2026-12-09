@@ -342,9 +342,9 @@ fn test_idempotency_key_invalid_characters() {
     let recipient = Address::generate(&env);
     let invalid_key = String::from_str(&env, "bad key!");
 
-    let result = std::panic::catch_unwind(|| {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         client.single_payout_idempotent(&recipient, &1000, &Some(invalid_key.clone()));
-    });
+    }));
     assert!(
         result.is_err(),
         "Should reject idempotency keys with invalid characters"
@@ -410,7 +410,7 @@ fn test_mixed_idempotent_and_regular_payouts() {
     let idempotency_key = String::from_str(&env, "payout-001");
 
     // Regular payout (no idempotency)
-    client.single_payout(&recipient, &1000);
+    client.single_payout(&recipient, &1000, &None);
     let data1 = client.get_program_info();
     assert_eq!(data1.remaining_balance, 9000);
     assert_eq!(data1.payout_history.len(), 1);
@@ -428,7 +428,7 @@ fn test_mixed_idempotent_and_regular_payouts() {
     assert_eq!(data3.payout_history.len(), 2);
 
     // Another regular payout
-    client.single_payout(&recipient, &1000);
+    client.single_payout(&recipient, &1000, &None);
     let data4 = client.get_program_info();
     assert_eq!(data4.remaining_balance, 7000);
     assert_eq!(data4.payout_history.len(), 3);

@@ -305,18 +305,16 @@ fn test_analytics_query_functions() {
     client.single_payout(&r3, &15_000_0000000, &None);
 
     // Query by recipient
-    let payouts_r1 = client.get_payouts_by_recipient(&r1, &0, &10).unwrap();
+    let payouts_r1 = client.get_payouts_by_recipient(&r1, &0, &10);
     assert_eq!(payouts_r1.len(), 1);
     assert_eq!(payouts_r1.get(0).unwrap().amount, 10_000_0000000);
 
-    let payouts_r2 = client.get_payouts_by_recipient(&r2, &0, &10).unwrap();
+    let payouts_r2 = client.get_payouts_by_recipient(&r2, &0, &10);
     assert_eq!(payouts_r2.len(), 1);
     assert_eq!(payouts_r2.get(0).unwrap().amount, 20_000_0000000);
 
     // Query by amount range
-    let payouts_range = client
-        .query_payouts_by_amount(&12_000_0000000, &18_000_0000000, &0, &10)
-        .unwrap();
+    let payouts_range = client.query_payouts_by_amount(&12_000_0000000, &18_000_0000000, &0, &10);
     assert_eq!(payouts_range.len(), 1);
     assert_eq!(payouts_range.get(0).unwrap().amount, 15_000_0000000);
 }

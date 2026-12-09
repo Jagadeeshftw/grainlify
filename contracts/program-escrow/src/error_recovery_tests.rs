@@ -50,6 +50,7 @@ fn setup_with_admin(failure_threshold: u32) -> (Env, Address, Address) {
                 failure_threshold,
                 success_threshold: 1,
                 max_error_log: 5,
+                recovery_window: 300,
             },
         );
     });
@@ -294,6 +295,7 @@ fn test_multi_success_threshold_half_open() {
                 failure_threshold: 2,
                 success_threshold: 3,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
     });
@@ -427,6 +429,7 @@ fn test_error_log_capped_at_max() {
                 failure_threshold: 100,
                 success_threshold: 1,
                 max_error_log: 3,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
@@ -451,6 +454,7 @@ fn test_error_log_contains_latest_errors_when_capped() {
                 failure_threshold: 100,
                 success_threshold: 1,
                 max_error_log: 2,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
@@ -481,6 +485,7 @@ fn test_retry_exhaustion_opens_circuit() {
                 failure_threshold: 3,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
@@ -491,7 +496,9 @@ fn test_retry_exhaustion_opens_circuit() {
             backoff_multiplier: 1,
             max_backoff: 0,
         };
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         assert!(!result.succeeded);
         assert_eq!(result.attempts, 3);
         assert_eq!(result.final_error, ERR_TRANSFER_FAILED);
@@ -514,7 +521,7 @@ fn test_retry_circuit_open_stops_immediately() {
             backoff_multiplier: 1,
             max_backoff: 0,
         };
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Ok(()));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || Ok(()));
         assert!(!result.succeeded);
         assert_eq!(result.attempts, 0);
         assert_eq!(result.final_error, ERR_CIRCUIT_OPEN);
@@ -538,6 +545,7 @@ fn test_retry_success_on_second_attempt_resets_failures() {
                 failure_threshold: 5,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
@@ -549,7 +557,7 @@ fn test_retry_success_on_second_attempt_resets_failures() {
             max_backoff: 0,
         };
         let mut call_count = 0u32;
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || {
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
             call_count += 1;
             if call_count < 2 {
                 Err(ERR_TRANSFER_FAILED)
@@ -609,6 +617,7 @@ fn test_config_change_threshold_takes_effect() {
                 failure_threshold: 5,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
@@ -625,6 +634,7 @@ fn test_get_config_returns_set_values() {
             failure_threshold: 7,
             success_threshold: 2,
             max_error_log: 15,
+            recovery_window: 300,
         };
         set_config(&env, cfg);
         let stored = get_config(&env);
@@ -650,6 +660,7 @@ fn test_full_circuit_breaker_lifecycle() {
                 failure_threshold: 3,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
     });
@@ -1024,12 +1035,15 @@ fn test_aggressive_policy_max_attempts() {
                 failure_threshold: 10,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::aggressive();
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         assert!(!result.succeeded);
         assert_eq!(
             result.attempts, 5,
@@ -1051,12 +1065,15 @@ fn test_aggressive_policy_minimal_backoff() {
                 failure_threshold: 10,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::aggressive();
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         // Aggressive: constant backoff of 1, 4 retries (attempts 2-5)
         // Total delay = 1 + 1 + 1 + 1 = 4
         assert_eq!(
@@ -1078,13 +1095,14 @@ fn test_aggressive_policy_succeeds_on_last_attempt() {
                 failure_threshold: 10,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::aggressive();
         let mut call_count = 0u32;
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || {
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
             call_count += 1;
             if call_count < 5 {
                 Err(ERR_TRANSFER_FAILED)
@@ -1114,12 +1132,15 @@ fn test_conservative_policy_max_attempts() {
                 failure_threshold: 10,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::conservative();
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         assert!(!result.succeeded);
         assert_eq!(
             result.attempts, 3,
@@ -1141,12 +1162,15 @@ fn test_conservative_policy_exponential_backoff() {
                 failure_threshold: 10,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::conservative();
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         // Conservative: exponential backoff 10, 20 (2 retries for attempts 2-3)
         // Total delay = 10 + 20 = 30
         assert_eq!(
@@ -1168,13 +1192,14 @@ fn test_conservative_policy_succeeds_early() {
                 failure_threshold: 10,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::conservative();
         let mut call_count = 0u32;
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || {
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
             call_count += 1;
             if call_count < 2 {
                 Err(ERR_TRANSFER_FAILED)
@@ -1205,12 +1230,15 @@ fn test_exponential_policy_max_attempts() {
                 failure_threshold: 10,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::exponential();
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         assert!(!result.succeeded);
         assert_eq!(
             result.attempts, 4,
@@ -1231,12 +1259,15 @@ fn test_exponential_policy_strong_backoff() {
                 failure_threshold: 10,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::exponential();
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         // Exponential: 5, 15, 45 (3 retries for attempts 2-4)
         // Total delay = 5 + 15 + 45 = 65
         assert_eq!(
@@ -1305,6 +1336,7 @@ fn test_policy_comparison_total_delays() {
                 failure_threshold: 20,
                 success_threshold: 1,
                 max_error_log: 20,
+                recovery_window: 300,
             },
         );
     });
@@ -1314,7 +1346,9 @@ fn test_policy_comparison_total_delays() {
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op_agg");
         let retry_cfg = RetryConfig::aggressive();
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         result.total_delay
     });
 
@@ -1328,7 +1362,9 @@ fn test_policy_comparison_total_delays() {
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op_con");
         let retry_cfg = RetryConfig::conservative();
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         result.total_delay
     });
 
@@ -1357,13 +1393,14 @@ fn test_aggressive_policy_max_retries_reached() {
                 failure_threshold: 10,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::aggressive();
         let mut call_count = 0u32;
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || {
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
             call_count += 1;
             Err(ERR_TRANSFER_FAILED)
         });
@@ -1389,13 +1426,14 @@ fn test_conservative_policy_max_retries_reached() {
                 failure_threshold: 10,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::conservative();
         let mut call_count = 0u32;
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || {
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
             call_count += 1;
             Err(ERR_TRANSFER_FAILED)
         });
@@ -1424,6 +1462,7 @@ fn test_custom_retry_policy_no_backoff() {
                 failure_threshold: 10,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
@@ -1434,7 +1473,9 @@ fn test_custom_retry_policy_no_backoff() {
             backoff_multiplier: 1,
             max_backoff: 0,
         };
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         assert_eq!(result.attempts, 7);
         assert_eq!(result.total_delay, 0);
     });
@@ -1487,12 +1528,15 @@ fn test_aggressive_policy_opens_circuit_on_exhaustion() {
                 failure_threshold: 5,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::aggressive();
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         assert!(!result.succeeded);
         assert_eq!(result.attempts, 5);
         // Circuit should be open after 5 failures
@@ -1513,12 +1557,15 @@ fn test_conservative_policy_opens_circuit_on_exhaustion() {
                 failure_threshold: 3,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::conservative();
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         assert!(!result.succeeded);
         assert_eq!(result.attempts, 3);
         // Circuit should be open after 3 failures
@@ -1538,12 +1585,15 @@ fn test_policy_stops_on_circuit_open_mid_retry() {
                 failure_threshold: 2,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
         let op = symbol_short!("op");
         let retry_cfg = RetryConfig::aggressive(); // 5 attempts
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         // Should stop at 2 attempts when circuit opens
         assert!(!result.succeeded);
         assert_eq!(result.attempts, 2, "Should stop when circuit opens");
@@ -1567,6 +1617,7 @@ fn test_single_attempt_no_retry() {
                 failure_threshold: 10,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             },
         );
         let prog = String::from_str(&env, "TestProg");
@@ -1577,7 +1628,9 @@ fn test_single_attempt_no_retry() {
             backoff_multiplier: 2,
             max_backoff: 100,
         };
-        let result = execute_with_retry(&env, &retry_cfg, prog, op, || Err(ERR_TRANSFER_FAILED));
+        let result = execute_with_retry(&env, &retry_cfg, prog, op, None, || {
+            Err(ERR_TRANSFER_FAILED)
+        });
         assert!(!result.succeeded);
         assert_eq!(result.attempts, 1);
         assert_eq!(result.total_delay, 0, "No delay on single attempt");
