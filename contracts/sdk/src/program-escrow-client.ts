@@ -1,44 +1,21 @@
 import {
-  Address,
-  Contract,
-  nativeToScVal,
-  Keypair,
-  nativeToScVal,
-  xdr,
   BASE_FEE,
   Contract,
-  scValToNative,
+  Keypair,
   SorobanRpc,
   TransactionBuilder,
-  Keypair,
+  scValToNative,
+  xdr,
 } from "@stellar/stellar-sdk";
 import {
   ContractSpec,
   PROGRAM_ESCROW_SPEC,
   SEP41_TOKEN_SPEC,
 } from "./contract-spec";
-import {
-  NetworkError,
-  ValidationError,
-  parseContractError,
-  ContractError,
-} from "./errors";
-import {
-  SorobanClientConfig,
-  SorobanContractClient,
-} from "./soroban-contract-client";
-
-export interface ProgramEscrowConfig extends SorobanClientConfig {}
-import { ValidationError } from "./errors";
+import { NetworkError, ValidationError } from "./errors";
 import { BaseClientConfig, BaseContractClient } from "./base-client";
 
-export interface ProgramEscrowConfig extends BaseClientConfig {}
-export interface ProgramEscrowConfig {
-  contractId: string;
-  rpcUrl: string;
-  networkPassphrase: string;
-  /** Signer used for simulation-only reads when a method has no signer argument. */
-  sourceKeypair?: Keypair;
+export interface ProgramEscrowConfig extends BaseClientConfig {
   /** Optional custom contract spec. Defaults to `PROGRAM_ESCROW_SPEC`. */
   spec?: ContractSpec;
 }
@@ -131,17 +108,18 @@ export async function fetchAllPages<T>(
   return all;
 }
 
-const READ_ONLY_METHODS = new Set(["get_program_info", "get_remaining_balance"]);
-
 /**
- * Client for interacting with the ProgramEscrow Soroban contract
+ * Client for interacting with the ProgramEscrow Soroban contract.
+ *
+ * Arguments are encoded from the contract spec (`PROGRAM_ESCROW_SPEC` by
+ * default), and read-only entrypoints are derived from the same spec.
  */
-export class ProgramEscrowClient extends SorobanContractClient {
-  constructor(config: ProgramEscrowConfig) {
-    super(config);
 export class ProgramEscrowClient extends BaseContractClient {
+  private spec: ContractSpec;
+
   constructor(config: ProgramEscrowConfig) {
     super(config);
+    this.spec = config.spec ?? PROGRAM_ESCROW_SPEC;
   }
 
   protected get contractErrorScope(): string {
@@ -149,28 +127,7 @@ export class ProgramEscrowClient extends BaseContractClient {
   }
 
   protected isReadOnlyMethod(method: string): boolean {
-    return READ_ONLY_METHODS.has(method);
-export class ProgramEscrowClient {
-  private contract: Contract;
-  private server: SorobanRpc.Server;
-  private config: ProgramEscrowConfig;
-  private spec: ContractSpec;
-
-  constructor(config: ProgramEscrowConfig) {
-    this.config = config;
-    this.spec = config.spec ?? PROGRAM_ESCROW_SPEC;
-    try {
-      this.contract = new Contract(config.contractId);
-    } catch (error) {
-      // Allow invalid contract IDs for testing purposes
-      this.contract = null as any;
-    }
-    try {
-      this.server = new SorobanRpc.Server(config.rpcUrl, { allowHttp: true });
-    } catch (error) {
-      // Allow server initialization to fail for testing
-      this.server = null as any;
-    }
+    return this.spec.isReadOnly(method);
   }
 
   /**
@@ -431,7 +388,7 @@ export class ProgramEscrowClient {
    */
   async getRemainingBalance(): Promise<bigint> {
     try {
-      const result = await this.invokeContract("get_remaining_balance", []);
+      const result = await this.invokeContract("get_remaining_balance", {});
       if (
         typeof result !== "string" &&
         typeof result !== "number" &&
@@ -439,7 +396,6 @@ export class ProgramEscrowClient {
       ) {
         throw new Error("Soroban simulation returned an invalid balance");
       }
-      const result = await this.invokeContract("get_remaining_balance", {});
       return BigInt(result);
     } catch (error) {
       throw this.handleError(error);
@@ -537,35 +493,26 @@ export class ProgramEscrowClient {
     }
   }
 
-  private validateAddress(address: string, fieldName: string): void {
-    if (!address || address.trim().length === 0) {
-      throw new ValidationError(`${fieldName} cannot be empty`, fieldName);
-    }
-    // Basic Stellar address validation (starts with G and is 56 chars)
-    if (!address.match(/^G[A-Z0-9]{55}$/)) {
-      throw new ValidationError(
-        `${fieldName} is not a valid Stellar address`,
-        fieldName,
-      );
-    }
-  }
-
-  private validateContractAddress(address: string, fieldName: string): void {
-    if (!address || !/^C[A-Z0-9]{55}$/.test(address)) {
-      throw new ValidationError(
-        `${fieldName} is not a valid Stellar contract address`,
-        fieldName,
-      );
-    }
-  }
-
-  protected encodeArguments(method: string, args: unknown[], signer: Keypair): xdr.ScVal[] {
-    const values = args as any[];
+  /** Encode positional arguments through the contract spec. */
   protected encodeArguments(
     method: string,
     args: any[],
-    signer: Keypair,
+    _signer: Keypair,
   ): xdr.ScVal[] {
+    return this.spec.encodeArgs(
+      method,
+      this.positionalToNamedArgs(method, args, this.spec),
+    );
+  }
+
+  /**
+   * Spec-driven invoke/simulate pipeline. Accepts named arguments (or
+   * positional ones, mapped through the spec), simulates, and either returns
+   * the simulated value (read-only or `forceSimulate`) or signs, submits and
+   * polls the transaction.
+   */
+  protected async invokeContract(
+    method: string,
     args: Record<string, unknown> | unknown[],
     sourceKeypair?: Keypair,
     contract: Contract = this.contract,
@@ -599,7 +546,9 @@ export class ProgramEscrowClient {
 
       const simulation = await this.server.simulateTransaction(transaction);
       if (SorobanRpc.Api.isSimulationError(simulation)) {
-        throw new Error(`Soroban simulation failed for ${method}: ${simulation.error}`);
+        throw new Error(
+          `Soroban simulation failed for ${method}: ${simulation.error}`,
+        );
       }
 
       if (forceSimulate || spec.isReadOnly(method)) {
@@ -609,7 +558,10 @@ export class ProgramEscrowClient {
         return scValToNative(simulation.result.retval);
       }
 
-      const prepared = SorobanRpc.assembleTransaction(transaction, simulation).build();
+      const prepared = SorobanRpc.assembleTransaction(
+        transaction,
+        simulation,
+      ).build();
       prepared.sign(signer);
       const submitted = await this.server.sendTransaction(prepared);
       if (submitted.status === "ERROR") {
@@ -623,7 +575,9 @@ export class ProgramEscrowClient {
       while (Date.now() < deadline) {
         const result = await this.server.getTransaction(submitted.hash);
         if (result.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-          return result.returnValue ? scValToNative(result.returnValue) : undefined;
+          return result.returnValue
+            ? scValToNative(result.returnValue)
+            : undefined;
         }
         if (result.status === SorobanRpc.Api.GetTransactionStatus.FAILED) {
           const code = transactionResultCode(result.resultXdr);
@@ -633,9 +587,10 @@ export class ProgramEscrowClient {
         }
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
-      throw new NetworkError(`Timed out waiting for Soroban transaction ${method}`);
+      throw new NetworkError(
+        `Timed out waiting for Soroban transaction ${method}`,
+      );
     } catch (error: any) {
-      // Check for network errors
       if (error.code === "ECONNREFUSED" || error.code === "ETIMEDOUT") {
         throw new NetworkError(
           `Failed to connect to RPC server: ${this.config.rpcUrl}`,
@@ -656,49 +611,6 @@ export class ProgramEscrowClient {
     }
   }
 
-  private encodeArguments(method: string, args: any[], signer: Keypair): xdr.ScVal[] {
-    const address = (value: string) => Address.fromString(value).toScVal();
-    const i128 = (value: bigint) => nativeToScVal(value, { type: "i128" });
-    const string = (value: string) => nativeToScVal(value, { type: "string" });
-    const vector = (values: xdr.ScVal[]) => xdr.ScVal.scvVec(values);
-
-    switch (method) {
-      case "init_program":
-        return [
-          string(values[0]),
-          address(values[1]),
-          address(values[2]),
-          address(signer.publicKey()),
-          values[3] > 0n ? i128(values[3]) : xdr.ScVal.scvVoid(),
-          xdr.ScVal.scvVoid(),
-        ];
-      case "lock_program_funds":
-        return [i128(values[0])];
-      case "batch_payout":
-        return [
-          vector(values[0].map((value: string) => address(value))),
-          vector(values[1].map((value: bigint) => i128(value))),
-        ];
-      case "single_payout":
-        return [address(values[0]), i128(values[1])];
-      case "publish_program":
-        return [string(values[0]), address(values[1])];
-      case "transfer":
-        return [address(values[0]), address(values[1]), i128(values[2])];
-      case "get_program_info":
-      case "get_remaining_balance":
-        return [];
-      case "trigger_program_releases":
-        return [xdr.ScVal.scvVoid()];
-      case "create_program_release_schedule":
-        return [
-          address(values[0]),
-          i128(values[1]),
-          nativeToScVal(BigInt(values[2]), { type: "u64" }),
-        ];
-      default:
-        throw new Error(`No Soroban argument encoder is defined for ${method}`);
-    }
   private positionalToNamedArgs(
     method: string,
     args: unknown[],
@@ -712,44 +624,6 @@ export class ProgramEscrowClient {
       }
     });
     return named;
-  }
-
-  protected isReadOnlyMethod(method: string): boolean {
-    return method === "get_program_info" || method === "get_remaining_balance";
-  }
-
-  private handleError(error: any): Error {
-    if (
-      error instanceof ValidationError ||
-      error instanceof NetworkError ||
-      error instanceof ContractError
-    ) {
-      return error;
-    }
-
-    // Check if it's a network error first (before parsing as contract error)
-    if (
-      error.code === "ECONNREFUSED" ||
-      error.code === "ETIMEDOUT" ||
-      error.code === "ENOTFOUND"
-    ) {
-      return new NetworkError(
-        `Failed to connect to RPC server: ${this.config.rpcUrl}`,
-        undefined,
-        error,
-      );
-    }
-
-    if (error.response?.status) {
-      return new NetworkError(
-        `RPC request failed with status ${error.response.status}`,
-        error.response.status,
-        error,
-      );
-    }
-
-    // Try to parse as contract error
-    return parseContractError(error);
   }
 
   private parseProgramData(result: any): ProgramData {

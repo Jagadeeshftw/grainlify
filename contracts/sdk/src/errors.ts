@@ -443,6 +443,11 @@ export const BOUNTY_ESCROW_ERROR_MAP: Record<number, ContractErrorCode> = {
   59: ContractErrorCode.INVALID_STATE,
   60: ContractErrorCode.INVALID_STATE,
   61: ContractErrorCode.INVALID_STATE,
+  62: ContractErrorCode.INVALID_STATE, // TicketInvalid
+  63: ContractErrorCode.INVALID_STATE, // ActionNotFound
+  64: ContractErrorCode.INVALID_STATE, // OracleNotConfigured
+  65: ContractErrorCode.UNAUTHORIZED, // CallerNotOracle
+  66: ContractErrorCode.INVALID_STATE, // OracleRefundAlreadyProcessed
   201: ContractErrorCode.BOUNTY_EXISTS,
   202: ContractErrorCode.BOUNTY_NOT_FOUND,
   203: ContractErrorCode.BOUNTY_FUNDS_NOT_LOCKED,

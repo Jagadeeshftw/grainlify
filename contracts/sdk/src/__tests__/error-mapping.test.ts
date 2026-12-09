@@ -393,7 +393,7 @@ describe("Enum size regression guards", () => {
   });
 
   it("BOUNTY_ESCROW_ERROR_MAP has the expected number of entries", () => {
-    expect(Object.keys(BOUNTY_ESCROW_ERROR_MAP).length).toBe(58);
+    expect(Object.keys(BOUNTY_ESCROW_ERROR_MAP).length).toBe(63);
   });
 
   it("GOVERNANCE_ERROR_MAP has the expected number of entries", () => {

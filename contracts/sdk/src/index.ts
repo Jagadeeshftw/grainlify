@@ -21,7 +21,7 @@ export { BountyEscrowClient } from "./bounty-escrow-client";
 export type {
   BountyEscrowConfig,
   Escrow,
-  EscrowStatus,
+  EscrowStatus as BountyEscrowStatus,
   LockFundsItem,
   PauseFlags,
   RefundApproval,
