@@ -425,6 +425,9 @@ fn test_batch_atomicity_exceeds_max_batch_size() {
 #[test]
 fn test_batch_max_size_boundary_accepted() {
     let env = Env::default();
+    // This test pins ordering/acceptance at MAX_BATCH_SIZE, not resource
+    // limits; a full batch exceeds the default test budget.
+    env.budget().reset_unlimited();
     let total = MAX_BATCH_SIZE as i128 * 100;
     let (client, _admin, token_client, _token_admin) = setup_program(&env, total);
 
