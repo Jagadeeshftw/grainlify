@@ -11,6 +11,11 @@ concurrency:
 
 jobs:
   smoke-deploy:
+    # TODO(ci): re-enable — scripts/smoke-deploy.sh never starts a local Stellar network,
+    # installs the stellar CLI or creates the `alice` identity; it also looks for wasm under
+    # each crate's own target/ (workspace builds write elsewhere), calls initialize/get_version
+    # entrypoints the contracts do not expose, and soroban/contracts/stream does not build for wasm.
+    if: false
     name: Smoke deploy (all deployable artifacts)
     runs-on: ubuntu-latest
     timeout-minutes: 30

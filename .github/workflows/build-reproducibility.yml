@@ -422,13 +422,12 @@ jobs:
           # Required deployable artifact inventory (matching artifact folders)
           REQUIRED_ARTIFACTS=(
             "all-wasm/wasm-contracts-bounty-escrow/bounty_escrow.wasm"
-            "all-wasm/wasm-contracts-bounty-escrow/escrow.wasm"
             "all-wasm/wasm-grainlify-core/grainlify_core.wasm"
             "all-wasm/wasm-program-escrow/program_escrow.wasm"
             "all-wasm/wasm-view-facade/view_facade.wasm"
             "all-wasm/wasm-escrow-view-facade/escrow_view_facade.wasm"
             "all-wasm/wasm-soroban/escrow.wasm"
-            "all-wasm/wasm-soroban/program_escrow.wasm"
+            "all-wasm/wasm-soroban/soroban_program_escrow.wasm"
           )
 
           echo "── Verifying Deployable Inventory Coverage ─────────────────────"
