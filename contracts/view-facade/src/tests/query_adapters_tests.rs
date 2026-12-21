@@ -16,7 +16,7 @@
 use crate::{ContractKind, FacadeError, ViewFacade, ViewFacadeClient};
 use soroban_sdk::{
     testutils::{Address as _, MockAuth, MockAuthInvoke},
-    Address, Env, IntoVal, String,
+    Address, Env, IntoVal, String, Vec,
 };
 
 // ---------------------------------------------------------------------------
@@ -124,7 +124,9 @@ fn test_pagination_covers_full_registry() {
         let page = facade
             .list_contracts(Some(offset), Some(page_size))
             .unwrap();
-        collected.extend_from_slice(&page);
+        for entry in page.iter() {
+            collected.push_back(entry);
+        }
         if page.len() < page_size as usize {
             break;
         }
