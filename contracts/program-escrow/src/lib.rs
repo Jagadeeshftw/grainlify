@@ -196,6 +196,13 @@ pub use claim_period::{ClaimRecord, ClaimStatus};
 mod payout_splits;
 pub use payout_splits::{BeneficiarySplit, SplitConfig, SplitPayoutResult};
 pub mod insurance_reserve;
+#[cfg(test)]
+mod test_allowance;
+#[cfg(test)]
+mod test_draft_state;
+#[cfg(test)]
+mod test_fee_on_transfer;
+
 // #[cfg(test)] mod test_claim_period_expiry_cancellation; // pre-existing breakage
 
 mod error_recovery;
@@ -1895,11 +1902,25 @@ impl ProgramEscrowContract {
     ///
     /// # Overflow Safety
     /// Uses `checked_add` to prevent balance overflow. Panics if overflow would occur.
-    pub fn lock_program_funds(env: Env, amount: i128) -> ProgramData {
+        pub fn lock_program_funds(env: Env, amount: i128) -> ProgramData {
+        Self::lock_program_funds_internal(env, amount, None)
+    }
+
+    /// Lock funds into the program escrow by pulling from a depositor allowance.
+    ///
+    /// The depositor must have approved the contract to spend `amount` of the
+    /// program token. The contract measures the actual received amount to remain
+    /// safe with fee-on-transfer tokens and credits only the balance delta.
+    pub fn lock_program_funds_from(env: Env, amount: i128, depositor: Address) -> ProgramData {
+        Self::lock_program_funds_internal(env, amount, Some(depositor))
+    }
+
+    fn lock_program_funds_internal(env: Env, amount: i128, from: Option<Address>) -> ProgramData {
         // Validation precedence (deterministic ordering):
         // 1. Contract initialized
         // 2. Paused (operational state)
         // 3. Input validation (amount)
+        // 4. Draft-state guard (program must be Active)
 
         // 1. Contract must be initialized
         if !env.storage().instance().has(&PROGRAM_DATA) {
@@ -1922,11 +1943,18 @@ impl ProgramEscrowContract {
             panic_with_error!(&env, &ContractError::InvalidAmount);
         }
 
+        // 4. Program must be Active (Draft must be published first)
+        if program_data.status == ProgramStatus::Draft {
+            panic_with_error!(&env, &ContractError::ProgramNotActive);
+        }
+
         let contract_address = env.current_contract_address();
         let token_client = token::Client::new(&env, &program_data.token_address);
 
+        // Hold the reentrancy guard around the external token call(s) and state mutation.
+        let _reentrancy_guard = ReentrancyGuard::new(&env);
+
         // Handle inbound transfer and measure actual received amount (handles fee-on-transfer tokens)
-        let from: Option<Address> = None;
         let actual_received = if let Some(depositor) = from {
             depositor.require_auth();
             let balance_before = token_client.balance(&contract_address);
@@ -1937,11 +1965,13 @@ impl ProgramEscrowContract {
             let diff = crate::token_math::safe_sub(balance_after, balance_before);
 
             if diff <= 0 {
-                panic_with_error!(&env, &ContractError::TokenTransferFailed);
+                // Zero-delta indicates fee-on-transfer/deflationary behavior that would
+                // break accounting if credited.
+                panic_with_error!(&env, &ContractError::InsufficientBalance);
             }
             diff
         } else {
-            // If No depositor is provided, we assume the tokens are already present
+            // If no depositor is provided, we assume the tokens are already present
             // and 'amount' is what should be credited.
             amount
         };
@@ -1957,7 +1987,7 @@ impl ProgramEscrowContract {
             fee_config.lock_fixed_fee,
             fee_config.fee_enabled,
         );
-        let net_amount = amount.checked_sub(fee_amount).unwrap_or(0);
+        let net_amount = actual_received.checked_sub(fee_amount).unwrap_or(0);
         if net_amount <= 0 {
             panic_with_error!(&env, &ContractError::LockFeeExceedsAmount);
         }
@@ -1986,11 +2016,11 @@ impl ProgramEscrowContract {
         }
 
         // Credit net amount to program accounting.
-        // total_funds tracks the GROSS amount deposited (before fees).
+        // total_funds tracks the GROSS credited amount (actual received before fees).
         // remaining_balance tracks the NET amount available for payouts (after fees).
         program_data.total_funds = program_data
             .total_funds
-            .checked_add(amount)
+            .checked_add(actual_received)
             .unwrap_or_else(|| panic_with_error!(&env, &ContractError::Overflow));
 
         program_data.remaining_balance = program_data
@@ -1998,7 +2028,7 @@ impl ProgramEscrowContract {
             .checked_add(net_amount)
             .unwrap_or_else(|| panic_with_error!(&env, &ContractError::Overflow));
 
-        // Store updated data — sync both legacy PROGRAM_DATA and keyed program storage
+        // Store updated data ? sync both legacy PROGRAM_DATA and keyed program storage
         let program_id_sync = program_data.program_id.clone();
         env.storage().instance().set(&PROGRAM_DATA, &program_data);
         let program_key_sync = DataKey::Program(program_id_sync);

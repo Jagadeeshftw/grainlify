@@ -133,7 +133,7 @@ fn setup_fot_env(env: &Env, fee_bps: i128) -> FotSetup<'_> {
 
     client.init_program(&program_id, &admin, &token_id, &admin, &None, &None);
     // Publish so locks / payouts are permitted
-    client.publish_program(&program_id);
+    client.publish_program(&program_id, &admin);
 
     FotSetup { client, token, program_id }
 }
