@@ -263,9 +263,7 @@ fn test_init_governance_blocked_after_init_admin() {
 
 /// Tests that invalid quorum percentage is rejected
 #[test]
-#[should_panic(expected = "Invalid governance threshold")]
-// TODO(ci): re-enable — contract panics "Invalid approval threshold"/"Invalid quorum percentage", test expects "Invalid governance threshold"
-#[ignore]
+#[should_panic(expected = "Invalid quorum percentage")]
 fn test_init_governance_rejects_invalid_quorum() {
     let env = Env::default();
     env.mock_all_auths();
@@ -289,9 +287,7 @@ fn test_init_governance_rejects_invalid_quorum() {
 
 /// Tests that invalid approval threshold is rejected
 #[test]
-#[should_panic(expected = "Invalid governance threshold")]
-// TODO(ci): re-enable — contract panics "Invalid approval threshold"/"Invalid quorum percentage", test expects "Invalid governance threshold"
-#[ignore]
+#[should_panic(expected = "Invalid approval threshold")]
 fn test_init_governance_rejects_invalid_approval_threshold() {
     let env = Env::default();
     env.mock_all_auths();
@@ -316,8 +312,6 @@ fn test_init_governance_rejects_invalid_approval_threshold() {
 /// Tests that approval threshold below 50% (5000 bps) is rejected
 #[test]
 #[should_panic(expected = "Approval threshold too low")]
-// TODO(ci): re-enable — contract panics "Invalid approval threshold", test expects "Approval threshold too low"
-#[ignore]
 fn test_init_governance_rejects_low_approval_threshold() {
     let env = Env::default();
     env.mock_all_auths();

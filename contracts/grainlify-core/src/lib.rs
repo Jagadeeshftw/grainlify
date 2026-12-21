@@ -2480,7 +2480,10 @@ impl GrainlifyContract {
         if config.quorum_percentage == 0 || config.quorum_percentage > 10000 {
             panic!("Invalid quorum percentage");
         }
-        if config.approval_threshold < 5000 || config.approval_threshold > 10000 {
+        if config.approval_threshold < 5000 {
+            panic!("Approval threshold too low");
+        }
+        if config.approval_threshold > 10000 {
             panic!("Invalid approval threshold");
         }
         env.storage().instance().set(&DataKey::Admin, &admin);
