@@ -2516,6 +2516,9 @@ impl GrainlifyContract {
 
     /// Approve a pending upgrade proposal. Starts the timelock when threshold is met.
     pub fn approve_upgrade(env: Env, proposal_id: u64, signer: Address) {
+        if MultiSig::is_contract_paused(&env) {
+            panic!("Contract is paused");
+        }
         MultiSig::approve(&env, proposal_id, signer);
         // Start timelock if threshold is now met and not already started
         if MultiSig::can_execute(&env, proposal_id)
