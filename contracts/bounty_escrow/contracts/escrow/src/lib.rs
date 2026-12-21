@@ -106,6 +106,8 @@ mod test_deterministic_event_ordering;
 mod test_event_payload_fixtures;
 #[cfg(test)]
 mod test_event_schema;
+#[cfg(test)]
+mod test_compatibility;
 // TODO(drips-wave): re-enable — test_simulate_payout_auth.rs was never committed (PR #2059)
 
 // Dispatcher only needs the contract macros and basic SDK types;
