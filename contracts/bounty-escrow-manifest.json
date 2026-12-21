@@ -1912,7 +1912,7 @@
       {
         "behavior": "Fee calculation",
         "impact": "Fees are deducted from amounts and sent to recipient",
-        "mitigation": "Floor rounding ensures fees don't exceed configured rates"
+        "mitigation": "Ceiling rounding plus the 50% rate cap ensures fees never exceed the amount"
       },
       {
         "behavior": "Batch operations",
@@ -2449,7 +2449,6 @@
         "test_status_transitions.rs",
         "test_state_verification.rs",
         "test_dry_run_simulation.rs",
-        "test_token_math.rs",
         "test_multi_token_fees.rs",
         "test_front_running_ordering.rs",
         "test_upgrade_scenarios.rs",
