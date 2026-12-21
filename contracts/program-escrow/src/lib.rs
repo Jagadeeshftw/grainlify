@@ -356,10 +356,8 @@ mod test_struct_layout;
 mod test_payout_splits;
 
 #[cfg(test)]
-#[cfg(any())] // pre-existing breakage: get_role_management_schema_version no longer exposed
 mod test_program_admin;
 #[cfg(test)]
-#[cfg(any())] // pre-existing breakage: missing make_program_id helper and arg-count drift
 mod test_program_allowlist;
 #[cfg(test)]
 mod test_program_analytics;
@@ -383,6 +381,8 @@ mod test_program_payouts;
 mod test_program_queries;
 #[cfg(test)]
 mod test_set_paused_idempotency;
+#[cfg(test)]
+mod role_separation_test;
 #[cfg(test)]
 mod test_support;
 
