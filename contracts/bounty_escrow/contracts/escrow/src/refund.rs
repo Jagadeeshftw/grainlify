@@ -432,16 +432,13 @@ pub fn refund(env: Env, bounty_id: u64) -> Result<(), Error> {
     #[cfg(any(test, feature = "testutils"))]
     let gas_snapshot = gas_budget::capture(&env);
 
-    if !env.storage().persistent().has(&DataKey::Escrow(bounty_id)) {
-        reentrancy_guard::release(&env);
-        return Err(Error::BountyNotFound);
-    }
-
-    let mut escrow: Escrow = env
-        .storage()
-        .persistent()
-        .get(&DataKey::Escrow(bounty_id))
-        .unwrap();
+    let mut escrow: Escrow = match env.storage().persistent().get(&DataKey::Escrow(bounty_id)) {
+        Some(e) => e,
+        None => {
+            reentrancy_guard::release(&env);
+            return Err(Error::BountyNotFound);
+        }
+    };
 
     crate::pause_freeze::ensure_escrow_not_frozen(&env, bounty_id)?;
     crate::pause_freeze::ensure_address_not_frozen(&env, &escrow.depositor)?;
@@ -513,6 +510,7 @@ pub fn refund(env: Env, bounty_id: u64) -> Result<(), Error> {
 
     // EFFECTS: update state before external call (CEI)
     invariants::assert_escrow(&env, &escrow);
+    let prev_status = escrow.status;
     // Update escrow state: subtract the amount exactly refunded
     escrow.remaining_amount = escrow.remaining_amount.checked_sub(refund_amount).unwrap();
     if is_full || escrow.remaining_amount == 0 {
@@ -534,7 +532,7 @@ pub fn refund(env: Env, bounty_id: u64) -> Result<(), Error> {
     });
 
     // Save updated escrow
-    crate::index::sync_status(&env, bounty_id, escrow.status);
+    crate::index::sync_status_transition(&env, bounty_id, prev_status, escrow.status);
     env.storage()
         .persistent()
         .set(&DataKey::Escrow(bounty_id), &escrow);
@@ -1001,16 +999,13 @@ pub fn refund_with_capability(
         reentrancy_guard::release(&env);
         return Err(Error::InvalidAmount);
     }
-    if !env.storage().persistent().has(&DataKey::Escrow(bounty_id)) {
-        reentrancy_guard::release(&env);
-        return Err(Error::BountyNotFound);
-    }
-
-    let mut escrow: Escrow = env
-        .storage()
-        .persistent()
-        .get(&DataKey::Escrow(bounty_id))
-        .unwrap();
+    let mut escrow: Escrow = match env.storage().persistent().get(&DataKey::Escrow(bounty_id)) {
+        Some(e) => e,
+        None => {
+            reentrancy_guard::release(&env);
+            return Err(Error::BountyNotFound);
+        }
+    };
 
     crate::pause_freeze::ensure_escrow_not_frozen(&env, bounty_id)?;
     crate::pause_freeze::ensure_address_not_frozen(&env, &escrow.depositor)?;
