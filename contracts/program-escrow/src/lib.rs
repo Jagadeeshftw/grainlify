@@ -196,7 +196,8 @@ pub use claim_period::{ClaimRecord, ClaimStatus};
 mod payout_splits;
 pub use payout_splits::{BeneficiarySplit, SplitConfig, SplitPayoutResult};
 pub mod insurance_reserve;
-// #[cfg(test)] mod test_claim_period_expiry_cancellation; // pre-existing breakage
+#[cfg(test)]
+mod test_claim_period_expiry_cancellation;
 
 mod error_recovery;
 mod reentrancy_guard;
@@ -300,7 +301,10 @@ mod test_circuit_breaker_audit;
 mod test_circuit_breaker_enforcement;
 #[cfg(test)]
 mod test_circuit_breaker_threshold;
-// #[cfg(test)] mod test_dispute_resolution; // pre-existing breakage
+#[cfg(test)]
+mod test_dispute_resolution;
+#[cfg(test)]
+mod test_scheduled_releases_trigger;
 mod fot_routing;
 mod reputation;
 #[cfg(test)]
@@ -7639,7 +7643,7 @@ impl ProgramEscrowContract {
 
         // Only one active dispute at a time
         if Self::dispute_state(&env) == DisputeState::Open {
-            panic_with_error!(&env, &ContractError::NoActiveDispute);
+            panic_with_error!(&env, &ContractError::DisputeAlreadyOpen);
         }
 
         let now = env.ledger().timestamp();
