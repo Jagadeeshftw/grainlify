@@ -988,7 +988,7 @@ pub fn batch_release_funds(env: Env, items: Vec<ReleaseFundsItem>) -> Result<u32
             // single-release semantics (batching must not bypass the
             // anti-abuse quota). Runs after validation so contract errors
             // keep precedence and the quota is only consumed on execution.
-            crate::anti_abuse::check_rate_limit(&env, item.contributor.clone());
+            crate::anti_abuse::check_rate_limit(&env, item.contributor.clone())?;
 
             let mut escrow: Escrow = env
                 .storage()

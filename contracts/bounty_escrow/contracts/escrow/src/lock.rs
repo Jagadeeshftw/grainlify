@@ -62,7 +62,10 @@ pub(crate) fn lock_funds_logic(
     // 4. Participant filtering and rate limiting
     crate::participant_filter::check_participant_filter(&env, depositor.clone())?;
     soroban_sdk::log!(&env, "start lock_funds");
-    anti_abuse::check_rate_limit(&env, depositor.clone());
+    if let Err(err) = anti_abuse::check_rate_limit(&env, depositor.clone()) {
+        reentrancy_guard::release(&env);
+        return Err(err);
+    }
     soroban_sdk::log!(&env, "rate limit ok");
 
     let _start = env.ledger().timestamp();
@@ -645,7 +648,10 @@ pub fn lock_funds_anonymous(
     }
 
     // 4. Rate limiting
-    anti_abuse::check_rate_limit(&env, depositor.clone());
+    if let Err(err) = anti_abuse::check_rate_limit(&env, depositor.clone()) {
+        reentrancy_guard::release(&env);
+        return Err(err);
+    }
 
     // 5. Authorization
     depositor.require_auth();
@@ -997,7 +1003,7 @@ pub fn batch_lock_funds(env: Env, items: Vec<LockFundsItem>) -> Result<u32, Erro
             // semantics (batching must not bypass the anti-abuse quota). Runs
             // after validation so contract errors keep precedence and the
             // quota is only consumed when the lock actually executes.
-            anti_abuse::check_rate_limit(&env, item.depositor.clone());
+            anti_abuse::check_rate_limit(&env, item.depositor.clone())?;
 
             let escrow = Escrow {
                 depositor: item.depositor.clone(),

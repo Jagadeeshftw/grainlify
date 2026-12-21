@@ -484,26 +484,24 @@ pub fn get_escrow_info(env: Env, bounty_id: u64) -> Result<Escrow, Error> {
 /// Compatibility view retained for the independently runnable lifecycle
 /// test suite. New callers should prefer `get_escrow_info` so missing
 /// records are represented as typed errors.
-pub fn get_escrow(env: Env, bounty_id: u64) -> Escrow {
-    get_escrow_info(env, bounty_id).unwrap_or_else(|_| panic!("Bounty not found"))
+pub fn get_escrow(env: Env, bounty_id: u64) -> Result<Escrow, Error> {
+    get_escrow_info(env, bounty_id)
 }
 
 /// Return the refund records attached to an escrow for lifecycle tests and
 /// legacy clients. Missing bounties remain an explicit contract failure.
-pub fn get_refund_history(env: Env, bounty_id: u64) -> Vec<RefundRecord> {
-    get_escrow_info(env, bounty_id)
-        .unwrap_or_else(|_| panic!("Bounty not found"))
-        .refund_history
+pub fn get_refund_history(env: Env, bounty_id: u64) -> Result<Vec<RefundRecord>, Error> {
+    Ok(get_escrow_info(env, bounty_id)?.refund_history)
 }
 
-pub fn get_balance(env: Env) -> i128 {
+pub fn get_balance(env: Env) -> Result<i128, Error> {
     let token_addr: Address = env
         .storage()
         .instance()
         .get(&DataKey::Token)
-        .unwrap_or_else(|| panic!("not initialized"));
+        .ok_or(Error::NotInitialized)?;
     let client = token::Client::new(&env, &token_addr);
-    client.balance(&env.current_contract_address())
+    Ok(client.balance(&env.current_contract_address()))
 }
 
 /// Freeze all release/refund operations for escrows owned by `address`.

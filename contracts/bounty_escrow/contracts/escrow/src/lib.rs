@@ -301,6 +301,18 @@ pub enum Error {
     CallerNotOracle = 65,
     /// This bounty has already been refunded through the oracle path.
     OracleRefundAlreadyProcessed = 66,
+    /// Returned when an operation is attempted before the anti-abuse cooldown expires.
+    CooldownActive = 67,
+    /// Returned when an address exceeds the configured anti-abuse rate limit.
+    RateLimited = 68,
+    /// Returned when accepting an admin transfer with no pending admin set.
+    NoPendingAdmin = 69,
+    /// Returned when accepting an admin transfer before the admin timelock expires.
+    AdminTimelockActive = 70,
+    /// Returned when a required string field or tag is empty.
+    EmptyField = 71,
+    /// Returned when a string field or tag exceeds the maximum allowed length.
+    FieldTooLong = 72,
 }
 
 /// Timelock-specific error aliases.
@@ -1216,15 +1228,15 @@ impl BountyEscrowContract {
         crate::analytics::get_state_snapshot(env)
     }
 
-    pub fn propose_admin(env: Env, new_admin: Address) {
+    pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
         crate::admin::propose_admin(env, new_admin)
     }
 
-    pub fn accept_admin(env: Env) {
+    pub fn accept_admin(env: Env) -> Result<(), Error> {
         crate::admin::accept_admin(env)
     }
 
-    pub fn cancel_admin_transfer(env: Env) {
+    pub fn cancel_admin_transfer(env: Env) -> Result<(), Error> {
         crate::admin::cancel_admin_transfer(env)
     }
 
@@ -1416,15 +1428,15 @@ impl BountyEscrowContract {
         crate::pause_freeze::get_escrow_info(env, bounty_id)
     }
 
-    pub fn get_escrow(env: Env, bounty_id: u64) -> Escrow {
+    pub fn get_escrow(env: Env, bounty_id: u64) -> Result<Escrow, Error> {
         crate::pause_freeze::get_escrow(env, bounty_id)
     }
 
-    pub fn get_refund_history(env: Env, bounty_id: u64) -> Vec<RefundRecord> {
+    pub fn get_refund_history(env: Env, bounty_id: u64) -> Result<Vec<RefundRecord>, Error> {
         crate::pause_freeze::get_refund_history(env, bounty_id)
     }
 
-    pub fn get_balance(env: Env) -> i128 {
+    pub fn get_balance(env: Env) -> Result<i128, Error> {
         crate::pause_freeze::get_balance(env)
     }
 
