@@ -1040,20 +1040,30 @@ pub fn batch_release_funds(env: Env, items: Vec<ReleaseFundsItem>) -> Result<u32
         Ok(released_count)
     })();
 
+    let count = match result {
+        Ok(count) => count,
+        Err(err) => {
+            reentrancy_guard::release(&env);
+            return Err(err);
+        }
+    };
+
     // Gas budget cap enforcement (test / testutils only).
     #[cfg(any(test, feature = "testutils"))]
-    if result.is_ok() {
+    {
         let gas_cfg = gas_budget::get_config(&env);
-        gas_budget::check(
+        if let Err(err) = gas_budget::check(
             &env,
             symbol_short!("b_rel"),
             &gas_cfg.batch_release,
             &gas_snapshot,
             gas_cfg.enforce,
-        )?;
+        ) {
+            reentrancy_guard::release(&env);
+            return Err(err);
+        }
     }
 
-    let count = result?;
     multitoken_invariants::assert_after_disbursement(&env);
     reentrancy_guard::release(&env);
     Ok(count)
