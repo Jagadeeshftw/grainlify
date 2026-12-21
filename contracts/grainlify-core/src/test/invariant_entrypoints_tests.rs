@@ -118,9 +118,7 @@ fn test_init_admin_success() {
 
 /// Tests that init_admin prevents re-initialization
 #[test]
-#[should_panic(expected = "Already initialized")]
-// TODO(ci): re-enable — contract now panics with error code 1, test expects the "Already initialized" message
-#[ignore]
+#[should_panic(expected = "Error(Contract, #1)")]
 fn test_init_admin_prevents_reinit() {
     let env = Env::default();
     env.mock_all_auths();
@@ -139,9 +137,7 @@ fn test_init_admin_prevents_reinit() {
 
 /// Tests that multisig init prevents init_admin (via Version storage)
 #[test]
-#[should_panic(expected = "Already initialized")]
-// TODO(ci): re-enable — contract now panics with error code 1, test expects the "Already initialized" message
-#[ignore]
+#[should_panic(expected = "Error(Contract, #1)")]
 fn test_init_admin_blocked_after_init_multisig() {
     let env = Env::default();
     env.mock_all_auths();
