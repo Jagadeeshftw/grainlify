@@ -329,7 +329,6 @@ mod test_pause_boundaries;
 mod test_rotate_payout_key_boundaries;
 
 #[cfg(test)]
-#[cfg(any())] // pre-existing breakage: uses Val, std
 mod test_reputation;
 
 // ========================================================================
@@ -349,9 +348,10 @@ mod tests;
 mod test_lifecycle_dwell_time;
 mod test_maintenance_mode;
 mod test_risk_flags;
-#[cfg(any())] // pre-existing breakage: uses Val
+#[cfg(test)]
 mod test_struct_layout;
-// #[cfg(test)] mod test_serialization_compatibility; // pre-existing breakage
+#[cfg(test)]
+mod test_serialization_compatibility;
 #[cfg(test)]
 mod test_payout_splits;
 
