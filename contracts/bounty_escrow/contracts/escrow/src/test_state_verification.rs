@@ -659,8 +659,6 @@ mod test {
     }
 
     #[test]
-    // TODO(ci): re-enable — large-release multisig threshold assertions do not match execute_queued_release behaviour
-    #[ignore]
     fn test_multisig_lower_threshold_makes_release_executable() {
         let env = Env::default();
         let (client, _contract_id, _admin, depositor, _token_id, _token) = setup_bounty(&env);
@@ -698,8 +696,6 @@ mod test {
     }
 
     #[test]
-    // TODO(ci): re-enable — large-release multisig threshold assertions do not match execute_queued_release behaviour
-    #[ignore]
     fn test_multisig_raise_threshold_blocks_release() {
         let env = Env::default();
         let (client, _contract_id, _admin, depositor, _token_id, _token) = setup_bounty(&env);
@@ -744,8 +740,6 @@ mod test {
     }
 
     #[test]
-    // TODO(ci): re-enable — large-release multisig threshold assertions do not match execute_queued_release behaviour
-    #[ignore]
     fn test_multisig_threshold_not_met_still_blocks() {
         let env = Env::default();
         let (client, _contract_id, _admin, depositor, _token_id, _token) = setup_bounty(&env);

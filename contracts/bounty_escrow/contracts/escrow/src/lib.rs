@@ -301,6 +301,9 @@ pub enum Error {
     CallerNotOracle = 65,
     /// This bounty has already been refunded through the oracle path.
     OracleRefundAlreadyProcessed = 66,
+    /// Not enough multisig approvals have been recorded via `approve_large_release`
+    /// to satisfy the current `required_signatures` threshold.
+    InsufficientApprovals = 67,
 }
 
 /// Timelock-specific error aliases.

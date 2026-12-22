@@ -8,8 +8,8 @@ use crate::{
     },
     gas_budget, invariants, monitoring, multitoken_invariants, rbac, reentrancy_guard, Capability,
     CapabilityAction, DataKey, Error, Escrow, EscrowStatus, HighValueConfig, MultisigConfig,
-    QueuedRelease, RefundMode, RefundRecord, ReleaseFundsItem, RouterClient, SimulationResult,
-    MAX_BATCH_SIZE,
+    QueuedRelease, RefundMode, RefundRecord, ReleaseApproval, ReleaseFundsItem, RouterClient,
+    SimulationResult, MAX_BATCH_SIZE,
 };
 use soroban_sdk::{symbol_short, token, Address, BytesN, Env, Vec};
 
@@ -1150,6 +1150,18 @@ pub fn get_hv_config_schema_version(env: Env) -> u32 {
 /// Anyone may call this after `executable_at`; the admin queued the release
 /// via `release_funds` and the timelock enforces the delay.
 /// Applies release fees consistently with the standard `release_funds` path.
+///
+/// ## Multisig enforcement
+///
+/// When a `MultisigConfig` is set and the queued amount is at or above
+/// `threshold_amount`, the **current** `required_signatures` value is checked
+/// against the approvals recorded via `approve_large_release`.  Because the
+/// current config is evaluated at execution time, lowering `required_signatures`
+/// after a release is queued can make it executable, and raising it can block an
+/// otherwise-ready release.  This is intentional: the threshold in effect when
+/// `execute_queued_release` is called governs every pending release, giving
+/// admins a last-resort lever to tighten or relax the policy without cancelling
+/// individual queued entries.
 pub fn execute_queued_release(env: Env, bounty_id: u64) -> Result<(), Error> {
     reentrancy_guard::acquire(&env);
 
@@ -1166,6 +1178,31 @@ pub fn execute_queued_release(env: Env, bounty_id: u64) -> Result<(), Error> {
 
         if env.ledger().timestamp() < queued.executable_at {
             return Err(Error::TimelockNotElapsed);
+        }
+
+        // Multisig check: if the queued amount meets the configured threshold,
+        // require that enough signers have approved via `approve_large_release`.
+        let multisig_config: MultisigConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::MultisigConfig)
+            .unwrap_or(MultisigConfig {
+                threshold_amount: i128::MAX,
+                signers: vec![&env],
+                required_signatures: 0,
+            });
+        if multisig_config.required_signatures > 0
+            && queued.amount >= multisig_config.threshold_amount
+        {
+            let approval_count = env
+                .storage()
+                .persistent()
+                .get::<DataKey, ReleaseApproval>(&DataKey::ReleaseApproval(bounty_id))
+                .map(|a| a.approvals.len())
+                .unwrap_or(0);
+            if approval_count < multisig_config.required_signatures {
+                return Err(Error::InsufficientApprovals);
+            }
         }
 
         let mut escrow: Escrow = env
