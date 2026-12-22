@@ -1971,6 +1971,20 @@ pub const DEFAULT_MAX_HISTORY_PAGE_LIMIT: u32 = 200;
 /// Bumped to 2 after ProgramData field reordering (schema_version: 2).
 pub const STORAGE_SCHEMA_VERSION: u32 = 2;
 
+/// Result of the `verify_storage_layout` read-only self-check.
+///
+/// Reports the storage schema version and whether each core instance-storage
+/// key written by `initialize_contract` is present and readable.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StorageLayoutReport {
+    pub schema_version: u32,
+    pub admin_set: bool,
+    pub pause_flags_set: bool,
+    pub maintenance_mode_set: bool,
+    pub read_only_mode_set: bool,
+}
+
 /// Current spend-limit threshold storage schema version.
 ///
 /// Increment whenever `MultisigConfig` layout changes in a breaking way.

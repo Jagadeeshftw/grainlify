@@ -1,7 +1,13 @@
 //! # Storage Key Namespace Collision Audit  (issue #1284)
 //!
-//! Verifies that `program-escrow` and `bounty_escrow` storage keys are
-//! **fully isolated** on Soroban.
+//! Verifies that `program-escrow` instance-storage keys are **isolated per
+//! contract** at runtime on Soroban.
+//!
+//! The workspace-level audit in `contracts/src/storage_collision_tests.rs`
+//! checks that event/storage symbol constants carry the `PE_`/`BE_` namespace
+//! prefixes. This suite complements that audit by exercising the storage layer
+//! directly: two independently deployed `ProgramEscrowContract` instances act
+//! as two contracts that write the same logical keys.
 //!
 //! ## Soroban Storage Isolation Guarantee
 //!
@@ -14,24 +20,15 @@
 //!
 //! ## What This Audit Checks
 //!
-//! 1. **Shared variant names** — both contracts define variants like `Admin`,
-//!    `PauseFlags`, `MaintenanceMode`, `PendingAdmin`, `ReentrancyGuard`,
-//!    `MultisigConfig`, `ClaimWindow`, `FeeConfig`, `Metadata`, `Version`.
-//!    We verify that writing one contract's key does NOT affect the other.
-//!
-//! 2. **Parameterised variants** — `program-escrow` uses `Program(String)`,
-//!    `bounty_escrow` uses `Escrow(u64)`.  We verify these are independent.
-//!
-//! 3. **Schema version markers** — both contracts write schema version
-//!    markers on init.  We verify they are independent.
-//!
+//! 1. **Shared key names** — admin, pause flags, maintenance mode, read-only
+//!    mode, fee config, pending admin, claim window and allowlist keys.
+//! 2. **Parameterised keys** — `Program(String)` storage is independent even
+//!    when both contracts use the same program id.
+//! 3. **Schema version markers** — markers written on init are independent.
 //! 4. **Cross-contract read isolation** — a read on contract A after a write
-//!    on contract B returns the pre-write value (or None).
-//!
+//!    on contract B returns the pre-write value (or default).
 //! 5. **Concurrent state** — both contracts can hold different values for
 //!    logically equivalent keys without interference.
-
-#![cfg(test)]
 
 use soroban_sdk::{
     testutils::Address as _,
@@ -52,10 +49,7 @@ fn setup_program_escrow(env: &Env) -> (ProgramEscrowContractClient<'_>, Address)
     (client, admin)
 }
 
-/// Minimal bounty-escrow mock that writes the same logical keys.
-/// We use a second ProgramEscrowContract instance as a stand-in for a
-/// "different contract at a different address" — this is sufficient to
-/// prove Soroban's per-contract storage isolation.
+/// Second independently deployed contract at a different address.
 fn setup_second_contract(env: &Env) -> (ProgramEscrowContractClient<'_>, Address) {
     env.mock_all_auths();
     let id = env.register_contract(None, ProgramEscrowContract);
@@ -85,7 +79,7 @@ fn test_admin_key_isolated_between_contracts() {
 
     // Changing admin on c2 must not affect c1
     let new_admin2 = Address::generate(&env);
-    c2.propose_admin_rotation(&new_admin2);
+    c2.propose_admin(&new_admin2);
     // c1 admin unchanged
     assert_eq!(c1.get_admin(), Some(admin1),
         "admin key on c1 must be unaffected by c2 admin rotation");
@@ -102,13 +96,11 @@ fn test_pause_flags_isolated_between_contracts() {
     let (c2, _) = setup_second_contract(&env);
 
     // Pause c2's release operations
-    c2.set_paused(&String::from_str(&env, "release"), &true, &None);
+    c2.set_paused(&None, &Some(true), &None, &None, &None);
 
     // c1 must still be unpaused
-    let c1_paused = c2.is_paused(&String::from_str(&env, "release"));
-    let c1_own = c1.is_paused(&String::from_str(&env, "release"));
-    assert!(c1_paused, "c2 release must be paused");
-    assert!(!c1_own, "c1 release must be unaffected by c2 pause");
+    assert!(c2.get_pause_flags().release_paused, "c2 release must be paused");
+    assert!(!c1.get_pause_flags().release_paused, "c1 release must be unaffected by c2 pause");
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -152,7 +144,7 @@ fn test_reentrancy_guard_isolated_between_contracts() {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// 5. Program / Escrow data key isolation
+// 5. Program data key isolation
 // ═════════════════════════════════════════════════════════════════════════════
 
 #[test]
@@ -163,7 +155,7 @@ fn test_program_data_key_isolated_between_contracts() {
 
     let program_id = String::from_str(&env, "prog-001");
     let payout_key = Address::generate(&env);
-    let token = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
+    let token = Address::generate(&env);
 
     // Register program on c1 only
     c1.init_program(&program_id, &payout_key, &token, &payout_key, &None, &None);
@@ -184,8 +176,8 @@ fn test_same_program_id_in_two_contracts_is_independent() {
     let (c2, _) = setup_second_contract(&env);
 
     let program_id = String::from_str(&env, "shared-name");
-    let token1 = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
-    let token2 = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
+    let token1 = Address::generate(&env);
+    let token2 = Address::generate(&env);
     let key1 = Address::generate(&env);
     let key2 = Address::generate(&env);
 
@@ -198,8 +190,8 @@ fn test_same_program_id_in_two_contracts_is_independent() {
     assert!(c2.program_exists_by_id(&program_id));
 
     // Their data is independent — different payout keys
-    let data1 = c1.get_program_data_by_id(&program_id).unwrap();
-    let data2 = c2.get_program_data_by_id(&program_id).unwrap();
+    let data1 = c1.get_program_info_v2(&program_id);
+    let data2 = c2.get_program_info_v2(&program_id);
     assert_eq!(data1.authorized_payout_key, key1);
     assert_eq!(data2.authorized_payout_key, key2);
     assert_ne!(data1.authorized_payout_key, data2.authorized_payout_key,
@@ -216,7 +208,7 @@ fn test_token_allowlist_isolated_between_contracts() {
     let (c1, _) = setup_program_escrow(&env);
     let (c2, _) = setup_second_contract(&env);
 
-    let token = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
+    let token = Address::generate(&env);
 
     // Add token to c1's allowlist only
     c1.add_allowed_token(&token);
@@ -236,8 +228,8 @@ fn test_token_allowlist_enforcement_independent_per_contract() {
     let (c1, _) = setup_program_escrow(&env);
     let (c2, _) = setup_second_contract(&env);
 
-    let allowed = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
-    let blocked = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
+    let allowed = Address::generate(&env);
+    let blocked = Address::generate(&env);
 
     // c1: enforce allowlist with only `allowed`
     c1.add_allowed_token(&allowed);
@@ -260,8 +252,14 @@ fn test_schema_version_markers_isolated_between_contracts() {
     let (c1, _) = setup_program_escrow(&env);
     let (c2, _) = setup_second_contract(&env);
 
-    // Both contracts write their own schema version markers on init.
-    // They must be independent — reading one must not affect the other.
+    // Both contracts write their own schema version markers when a program
+    // is initialized. They must be independent.
+    let program_id = String::from_str(&env, "schema-prog");
+    let token = Address::generate(&env);
+    let key = Address::generate(&env);
+    c1.init_program(&program_id, &key, &token, &key, &None, &None);
+    c2.init_program(&program_id, &key, &token, &key, &None, &None);
+
     let v1 = c1.get_allowlist_schema_version();
     let v2 = c2.get_allowlist_schema_version();
 
@@ -286,17 +284,25 @@ fn test_fee_config_isolated_between_contracts() {
     let fee_recipient = Address::generate(&env);
 
     // Set fee config on c1 only
-    c1.set_fee_config(&fee_recipient, &100u32, &0i128, &50u32, &0i128, &true);
+    c1.update_fee_config(
+        &Some(100i128),
+        &None,
+        &None,
+        &None,
+        &Some(fee_recipient),
+        &Some(true),
+        &None,
+    );
 
     let cfg1 = c1.get_fee_config();
     let cfg2 = c2.get_fee_config();
 
     // c1 has the custom fee config
-    assert_eq!(cfg1.lock_fee_rate, 100u32);
+    assert_eq!(cfg1.lock_fee_rate, 100i128);
 
     // c2 must have default fee config (rate = 0)
-    assert_eq!(cfg2.lock_fee_rate, 0u32,
-        "c2 fee config must be default — not affected by c1's set_fee_config");
+    assert_eq!(cfg2.lock_fee_rate, 0i128,
+        "c2 fee config must be default — not affected by c1's fee update");
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -312,7 +318,7 @@ fn test_pending_admin_isolated_between_contracts() {
     let new_admin = Address::generate(&env);
 
     // Propose admin rotation on c1
-    c1.propose_admin_rotation(&new_admin);
+    c1.propose_admin(&new_admin);
 
     // c2 must have no pending admin
     let c2_admin = c2.get_admin().unwrap();
@@ -328,11 +334,11 @@ fn test_pending_admin_isolated_between_contracts() {
 #[test]
 fn test_claim_window_isolated_between_contracts() {
     let env = Env::default();
-    let (c1, _) = setup_program_escrow(&env);
+    let (c1, admin1) = setup_program_escrow(&env);
     let (c2, _) = setup_second_contract(&env);
 
     // Set claim window on c1
-    c1.set_claim_window(&7200u64); // 2 hours
+    c1.set_claim_window(&admin1, &7200u64); // 2 hours
 
     let w1 = c1.get_claim_window();
     let w2 = c2.get_claim_window();
@@ -353,11 +359,11 @@ fn test_read_only_mode_isolated_between_contracts() {
     let (c2, _) = setup_second_contract(&env);
 
     // Enable read-only on c2
-    c2.set_read_only_mode(&true);
-    assert!(c2.is_read_only_mode());
+    c2.set_read_only_mode(&true, &None);
+    assert!(c2.is_read_only());
 
     // c1 must not be in read-only mode
-    assert!(!c1.is_read_only_mode(),
+    assert!(!c1.is_read_only(),
         "c1 read-only mode must be independent of c2");
 }
 
@@ -368,14 +374,14 @@ fn test_read_only_mode_isolated_between_contracts() {
 #[test]
 fn test_concurrent_independent_state() {
     let env = Env::default();
-    let (c1, _) = setup_program_escrow(&env);
-    let (c2, _) = setup_second_contract(&env);
+    let (c1, admin1) = setup_program_escrow(&env);
+    let (c2, admin2) = setup_second_contract(&env);
 
     // Set different states on each contract simultaneously
     c1.set_maintenance_mode(&true);
     c2.set_maintenance_mode(&false);
-    c1.set_claim_window(&3600u64);
-    c2.set_claim_window(&86400u64);
+    c1.set_claim_window(&admin1, &3600u64);
+    c2.set_claim_window(&admin2, &86400u64);
 
     // Verify independent state
     assert!(c1.is_maintenance_mode());
@@ -394,22 +400,23 @@ fn test_program_registry_isolated_between_contracts() {
     let (c1, _) = setup_program_escrow(&env);
     let (c2, _) = setup_second_contract(&env);
 
-    let token = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
+    let token = Address::generate(&env);
     let key = Address::generate(&env);
 
     // Register 3 programs on c1
-    for i in 0u32..3 {
-        let pid = String::from_str(&env, &soroban_sdk::format!("prog-{}", i));
+    for name in ["prog-0", "prog-1", "prog-2"] {
+        let pid = String::from_str(&env, name);
         c1.init_program(&pid, &key, &token, &key, &None, &None);
     }
 
-    // c2 must have 0 programs
-    let c2_count = c2.get_program_count();
-    assert_eq!(c2_count, 0u32,
+    // c2 must have an empty registry
+    assert!(!c2.program_exists_by_id(&String::from_str(&env, "prog-0")));
+    let c2_delegates = c2.query_program_delegates(&None, &None);
+    assert_eq!(c2_delegates.len(), 0u32,
         "c2 program registry must be empty — isolated from c1");
 
-    let c1_count = c1.get_program_count();
-    assert_eq!(c1_count, 3u32, "c1 must have 3 programs");
+    let c1_delegates = c1.query_program_delegates(&None, &None);
+    assert_eq!(c1_delegates.len(), 3u32, "c1 must have 3 programs");
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -437,7 +444,7 @@ fn test_soroban_storage_isolation_proof() {
 
     // Write to c1's Admin key
     let new_admin = Address::generate(&env);
-    c1.propose_admin_rotation(&new_admin);
+    c1.propose_admin(&new_admin);
 
     // c2's Admin key is unaffected
     assert_eq!(c2.get_admin(), Some(admin2),
@@ -445,18 +452,13 @@ fn test_soroban_storage_isolation_proof() {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// 15. Shared variant names enumeration — all known shared keys are isolated
+// 15. Shared key names enumeration — all known shared keys are isolated
 // ═════════════════════════════════════════════════════════════════════════════
 
 #[test]
 fn test_all_shared_variant_names_are_isolated() {
-    // This test documents every DataKey variant name shared between
-    // program-escrow and bounty_escrow, and verifies isolation for each.
-    //
-    // Shared variant names (same name, different contracts):
-    //   Admin, PauseFlags, MaintenanceMode, PendingAdmin, ReentrancyGuard,
-    //   MultisigConfig, ClaimWindow, FeeConfig, Metadata, Version,
-    //   PendingClaim, TokenFeeConfig (bounty) / TokenAllowlist (program)
+    // This test documents the core DataKey keys shared by the contracts and
+    // verifies isolation for each.
     //
     // All are isolated by Soroban's per-contract storage namespace.
 
@@ -468,23 +470,23 @@ fn test_all_shared_variant_names_are_isolated() {
     assert_ne!(admin1, admin2);
 
     // PauseFlags — isolated
-    c1.set_paused(&String::from_str(&env, "lock"), &true, &None);
-    assert!(!c2.is_paused(&String::from_str(&env, "lock")));
+    c1.set_paused(&Some(true), &None, &None, &None, &None);
+    assert!(!c2.get_pause_flags().lock_paused);
 
     // MaintenanceMode — isolated
     c1.set_maintenance_mode(&true);
     assert!(!c2.is_maintenance_mode());
 
     // ClaimWindow — isolated
-    c1.set_claim_window(&1800u64);
+    c1.set_claim_window(&admin1, &1800u64);
     assert_ne!(c1.get_claim_window(), c2.get_claim_window());
 
     // ReadOnlyMode — isolated
-    c1.set_read_only_mode(&true);
-    assert!(!c2.is_read_only_mode());
+    c1.set_read_only_mode(&true, &None);
+    assert!(!c2.is_read_only());
 
     // TokenAllowlist — isolated
-    let token = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
+    let token = Address::generate(&env);
     c1.add_allowed_token(&token);
     assert_eq!(c2.get_allowed_tokens().len(), 0);
 }

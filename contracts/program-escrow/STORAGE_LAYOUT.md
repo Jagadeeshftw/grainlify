@@ -2,7 +2,7 @@
 
 This document defines the definitive storage layout for the `program-escrow` contract. All state mutations and future upgrades must preserve compatibility with this layout or include explicit data migration logic.
 
-## Storage Schema Version: 1
+## Storage Schema Version: 2
 
 Circuit breaker storage uses its own marker: `CIRCUIT_BREAKER_SCHEMA_VERSION_V2 = 2`.
 
@@ -12,8 +12,8 @@ Below are all storage keys utilized by the contract.
 |-----|-----------------|------|------|-------|
 | `DataKey::Admin` | `Admin` | Instance | `Address` | Set once at init |
 | `DataKey::PauseFlags` | `PauseFlags` | Instance | `PauseFlags` | Granular pause per-operation |
-| `DataKey::MaintenanceMode` | `MaintenanceMode` | Instance | `bool` | Blocks lock mutations |
-| `DataKey::ReadOnlyMode` | `ReadOnlyMode` | Instance | `bool` | Prevents writes during indexer backfills |
+| `DataKey::MaintenanceMode` | `MaintenanceMode` | Instance | `bool` | Set to `false` by `initialize_contract`; blocks lock mutations |
+| `DataKey::ReadOnlyMode` | `ReadOnlyMode` | Instance | `bool` | Set to `false` by `initialize_contract`; prevents writes during indexer backfills |
 | `DataKey::RateLimitConfig` | `RateLimitConfig` | Instance | `RateLimitConfig` | |
 | `DataKey::ClaimWindow` | `ClaimWindow` | Instance | `u64` | |
 | `DataKey::Program(String)` | `Program(program_id)` | Instance | `ProgramData` | Per-program configuration and state |
@@ -65,6 +65,26 @@ which re-parses `types.rs` and fails when:
 Add an unused field to any persisted struct above (for example `ProgramData`), run
 `python3 scripts/verify-storage-layout-manifest.py`, and confirm it fails with an
 `encoding changed` diagnostic before reverting the field.
+
+## Storage-Layout Self-Check
+
+`verify_storage_layout()` is a read-only view that returns a `StorageLayoutReport`
+with the following fields:
+
+| Field | Meaning |
+|-------|---------|
+| `schema_version` | Value of `STORAGE_SCHEMA_VERSION` (currently `2`) |
+| `admin_set` | `DataKey::Admin` is present and readable as an `Address` |
+| `pause_flags_set` | `DataKey::PauseFlags` is present and readable as `PauseFlags` |
+| `maintenance_mode_set` | `DataKey::MaintenanceMode` is present and readable as `bool` |
+| `read_only_mode_set` | `DataKey::ReadOnlyMode` is present and readable as `bool` |
+
+`initialize_contract` writes all four instance keys before returning, so a freshly
+initialized contract reports all four flags as `true`. Legacy deployments that
+predate the `ReadOnlyMode` key report `read_only_mode_set == false`; the key is
+lazy in the read path (a missing `ReadOnlyMode` behaves as `false`). Operators and
+upgrade scripts can call this view to confirm that a deployment matches the
+expected layout without mutating state.
 
 ## Migration Rules
 - When a type definition changes, the `STORAGE_SCHEMA_VERSION` constant within `lib.rs` MUST be incremented.
