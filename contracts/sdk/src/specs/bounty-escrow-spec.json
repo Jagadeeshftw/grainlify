@@ -1,0 +1,182 @@
+{
+  "contractName": "BountyEscrowContract",
+  "version": "1.0.0",
+  "types": {
+    "EscrowStatus": {
+      "kind": "enum",
+      "variants": [
+        { "name": "Draft" },
+        { "name": "Locked" },
+        { "name": "Released" },
+        { "name": "Refunded" },
+        { "name": "PartiallyRefunded" }
+      ]
+    },
+    "RefundMode": {
+      "kind": "enum",
+      "variants": [
+        { "name": "Full" },
+        { "name": "Partial" }
+      ]
+    },
+    "RefundRecord": {
+      "kind": "struct",
+      "fields": [
+        { "name": "amount", "type": "i128" },
+        { "name": "recipient", "type": "Address" },
+        { "name": "timestamp", "type": "u64" },
+        { "name": "mode", "type": "RefundMode" }
+      ]
+    },
+    "RefundApproval": {
+      "kind": "struct",
+      "fields": [
+        { "name": "bounty_id", "type": "u64" },
+        { "name": "amount", "type": "i128" },
+        { "name": "recipient", "type": "Address" },
+        { "name": "mode", "type": "RefundMode" },
+        { "name": "approved_by", "type": "Address" },
+        { "name": "approved_at", "type": "u64" }
+      ]
+    },
+    "Escrow": {
+      "kind": "struct",
+      "fields": [
+        { "name": "depositor", "type": "Address" },
+        { "name": "amount", "type": "i128" },
+        { "name": "remaining_amount", "type": "i128" },
+        { "name": "status", "type": "EscrowStatus" },
+        { "name": "deadline", "type": "u64" },
+        { "name": "refund_history", "type": "Vec<RefundRecord>" },
+        { "name": "archived", "type": "bool" },
+        { "name": "archived_at", "type": "Option<u64>" }
+      ]
+    },
+    "PauseFlags": {
+      "kind": "struct",
+      "fields": [
+        { "name": "lock_paused", "type": "bool" },
+        { "name": "release_paused", "type": "bool" },
+        { "name": "refund_paused", "type": "bool" },
+        { "name": "pause_reason", "type": "Option<String>" },
+        { "name": "paused_at", "type": "u64" }
+      ]
+    },
+    "LockFundsItem": {
+      "kind": "struct",
+      "fields": [
+        { "name": "bounty_id", "type": "u64" },
+        { "name": "depositor", "type": "Address" },
+        { "name": "amount", "type": "i128" },
+        { "name": "deadline", "type": "u64" }
+      ]
+    }
+  },
+  "entrypoints": [
+    {
+      "name": "init",
+      "description": "Initialize the bounty escrow with an admin and token address.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "admin", "type": "Address" },
+        { "name": "token", "type": "Address" }
+      ]
+    },
+    {
+      "name": "lock_funds",
+      "description": "Lock funds for a single bounty.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "depositor", "type": "Address" },
+        { "name": "bounty_id", "type": "u64" },
+        { "name": "amount", "type": "i128" },
+        { "name": "deadline", "type": "u64" }
+      ]
+    },
+    {
+      "name": "batch_lock_funds",
+      "description": "Lock funds for several bounties in one transaction.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "items", "type": "Vec<LockFundsItem>" }
+      ]
+    },
+    {
+      "name": "release_funds",
+      "description": "Release all remaining funds for a bounty to a contributor.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "bounty_id", "type": "u64" },
+        { "name": "contributor", "type": "Address" }
+      ]
+    },
+    {
+      "name": "partial_release",
+      "description": "Release part of a bounty's remaining balance to a contributor.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "bounty_id", "type": "u64" },
+        { "name": "contributor", "type": "Address" },
+        { "name": "payout_amount", "type": "i128" }
+      ]
+    },
+    {
+      "name": "refund",
+      "description": "Refund an escrow to its depositor.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "bounty_id", "type": "u64" }
+      ]
+    },
+    {
+      "name": "approve_refund",
+      "description": "Approve a full or partial refund before the escrow deadline.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "bounty_id", "type": "u64" },
+        { "name": "amount", "type": "i128" },
+        { "name": "recipient", "type": "Address" },
+        { "name": "mode", "type": "RefundMode" }
+      ]
+    },
+    {
+      "name": "get_escrow_info",
+      "description": "Return an escrow's current state.",
+      "readOnly": true,
+      "parameters": [
+        { "name": "bounty_id", "type": "u64" }
+      ]
+    },
+    {
+      "name": "get_balance",
+      "description": "Return the contract's total escrowed balance.",
+      "readOnly": true,
+      "parameters": []
+    },
+    {
+      "name": "get_refund_eligibility",
+      "description": "Return refund eligibility for a bounty.",
+      "readOnly": true,
+      "parameters": [
+        { "name": "bounty_id", "type": "u64" }
+      ]
+    },
+    {
+      "name": "set_paused",
+      "description": "Set pause flags for lock, release, and refund operations independently.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "lock", "type": "Option<bool>" },
+        { "name": "release", "type": "Option<bool>" },
+        { "name": "refund", "type": "Option<bool>" },
+        { "name": "reason", "type": "Option<String>" }
+      ]
+    },
+    {
+      "name": "get_pause_flags",
+      "description": "Return the current pause flags.",
+      "readOnly": true,
+      "parameters": []
+    }
+  ]
+}

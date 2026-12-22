@@ -1,6 +1,7 @@
 import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { ValidationError } from "./errors";
 import programEscrowSpecJson from "./specs/program-escrow-spec.json";
+import bountyEscrowSpecJson from "./specs/bounty-escrow-spec.json";
 
 export interface SpecParameter {
   name: string;
@@ -618,6 +619,13 @@ export class ContractSpec {
  */
 export const PROGRAM_ESCROW_SPEC = new ContractSpec(
   programEscrowSpecJson as ContractSpecDefinition,
+);
+
+/**
+ * Default spec for `BountyEscrowContract`, loaded from the checked-in spec JSON.
+ */
+export const BOUNTY_ESCROW_SPEC = new ContractSpec(
+  bountyEscrowSpecJson as ContractSpecDefinition,
 );
 
 /**

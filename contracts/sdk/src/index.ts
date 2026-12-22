@@ -1,6 +1,7 @@
 export {
   ContractSpec,
   PROGRAM_ESCROW_SPEC,
+  BOUNTY_ESCROW_SPEC,
   SEP41_TOKEN_SPEC,
 } from "./contract-spec";
 export type {
