@@ -113,7 +113,17 @@
       "TimelockDelayTooHigh": 105,
       "SnapshotRestoreAdminPending": 106,
       "SnapshotPruned": 107,
-      "InvalidPagination": 108
+      "InvalidPagination": 108,
+      "ConfigChangeNotFound": 109,
+      "ConfigChangeAlreadyExecuted": 110,
+      "ConfigChangeCancelled": 111,
+      "ConfigDelayOutOfRange": 112,
+      "ConfigSnapshotNotFound": 113,
+      "ConfigChangeDelayNotMet": 114,
+      "RestoreNotPending": 115,
+      "RestoreSnapshotMismatch": 116,
+      "RestoreExpired": 117,
+      "RegistryFull": 118
     },
     "contracts/grainlify-core/src/nonce.rs::NonceError": {
       "InvalidNonce": 100,

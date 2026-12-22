@@ -87,5 +87,6 @@ export {
   getContractErrorMessage,
   BOUNTY_ESCROW_ERROR_MAP,
   GOVERNANCE_ERROR_MAP,
+  GRAINLIFY_CORE_ERROR_MAP,
   CIRCUIT_BREAKER_ERROR_MAP,
 } from "./errors";

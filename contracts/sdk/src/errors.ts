@@ -120,6 +120,32 @@ export enum ContractErrorCode {
   GOV_EXECUTION_DELAY_NOT_MET = "GOV_EXECUTION_DELAY_NOT_MET", // 113
   GOV_PROPOSAL_EXPIRED = "GOV_PROPOSAL_EXPIRED", // 114
 
+  // ── Grainlify Core contract errors ─────────────────────────────────────
+  CORE_ALREADY_INITIALIZED = "CORE_ALREADY_INITIALIZED", // 1
+  CORE_NOT_INITIALIZED = "CORE_NOT_INITIALIZED", // 2
+  CORE_NOT_ADMIN = "CORE_NOT_ADMIN", // 3
+  CORE_THRESHOLD_NOT_MET = "CORE_THRESHOLD_NOT_MET", // 101
+  CORE_PROPOSAL_NOT_FOUND = "CORE_PROPOSAL_NOT_FOUND", // 102
+  CORE_MIGRATION_COMMITMENT_NOT_FOUND =
+    "CORE_MIGRATION_COMMITMENT_NOT_FOUND", // 103
+  CORE_MIGRATION_HASH_MISMATCH = "CORE_MIGRATION_HASH_MISMATCH", // 104
+  CORE_TIMELOCK_DELAY_TOO_HIGH = "CORE_TIMELOCK_DELAY_TOO_HIGH", // 105
+  CORE_SNAPSHOT_RESTORE_ADMIN_PENDING =
+    "CORE_SNAPSHOT_RESTORE_ADMIN_PENDING", // 106
+  CORE_SNAPSHOT_PRUNED = "CORE_SNAPSHOT_PRUNED", // 107
+  CORE_INVALID_PAGINATION = "CORE_INVALID_PAGINATION", // 108
+  CORE_CONFIG_CHANGE_NOT_FOUND = "CORE_CONFIG_CHANGE_NOT_FOUND", // 109
+  CORE_CONFIG_CHANGE_ALREADY_EXECUTED =
+    "CORE_CONFIG_CHANGE_ALREADY_EXECUTED", // 110
+  CORE_CONFIG_CHANGE_CANCELLED = "CORE_CONFIG_CHANGE_CANCELLED", // 111
+  CORE_CONFIG_DELAY_OUT_OF_RANGE = "CORE_CONFIG_DELAY_OUT_OF_RANGE", // 112
+  CORE_CONFIG_SNAPSHOT_NOT_FOUND = "CORE_CONFIG_SNAPSHOT_NOT_FOUND", // 113
+  CORE_CONFIG_CHANGE_DELAY_NOT_MET = "CORE_CONFIG_CHANGE_DELAY_NOT_MET", // 114
+  CORE_RESTORE_NOT_PENDING = "CORE_RESTORE_NOT_PENDING", // 115
+  CORE_RESTORE_SNAPSHOT_MISMATCH = "CORE_RESTORE_SNAPSHOT_MISMATCH", // 116
+  CORE_RESTORE_EXPIRED = "CORE_RESTORE_EXPIRED", // 117
+  CORE_REGISTRY_FULL = "CORE_REGISTRY_FULL", // 118
+
   // ── 200-299: Escrow Errors ─────────────────────────────────────────────
   BOUNTY_EXISTS = "BOUNTY_EXISTS", // 201
   BOUNTY_NOT_FOUND = "BOUNTY_NOT_FOUND", // 202
@@ -224,6 +250,48 @@ const CONTRACT_ERROR_MESSAGES: Record<ContractErrorCode, string> = {
   [ContractErrorCode.GOV_PROPOSAL_NOT_APPROVED]: "Proposal not approved",
   [ContractErrorCode.GOV_EXECUTION_DELAY_NOT_MET]: "Execution delay not met",
   [ContractErrorCode.GOV_PROPOSAL_EXPIRED]: "Proposal expired",
+
+  // Grainlify Core
+  [ContractErrorCode.CORE_ALREADY_INITIALIZED]:
+    "Grainlify Core is already initialized",
+  [ContractErrorCode.CORE_NOT_INITIALIZED]: "Grainlify Core is not initialized",
+  [ContractErrorCode.CORE_NOT_ADMIN]: "Caller is not the Grainlify Core admin",
+  [ContractErrorCode.CORE_THRESHOLD_NOT_MET]:
+    "Grainlify Core threshold not met",
+  [ContractErrorCode.CORE_PROPOSAL_NOT_FOUND]:
+    "Grainlify Core proposal not found",
+  [ContractErrorCode.CORE_MIGRATION_COMMITMENT_NOT_FOUND]:
+    "Migration commitment not found",
+  [ContractErrorCode.CORE_MIGRATION_HASH_MISMATCH]:
+    "Migration hash does not match the commitment",
+  [ContractErrorCode.CORE_TIMELOCK_DELAY_TOO_HIGH]:
+    "Timelock delay exceeds the permitted maximum",
+  [ContractErrorCode.CORE_SNAPSHOT_RESTORE_ADMIN_PENDING]:
+    "Admin confirmation is pending for snapshot restore",
+  [ContractErrorCode.CORE_SNAPSHOT_PRUNED]:
+    "Snapshot was pruned and is no longer available",
+  [ContractErrorCode.CORE_INVALID_PAGINATION]:
+    "Pagination parameters are invalid",
+  [ContractErrorCode.CORE_CONFIG_CHANGE_NOT_FOUND]:
+    "Config-change proposal not found",
+  [ContractErrorCode.CORE_CONFIG_CHANGE_ALREADY_EXECUTED]:
+    "Config-change proposal already executed",
+  [ContractErrorCode.CORE_CONFIG_CHANGE_CANCELLED]:
+    "Config-change proposal is cancelled",
+  [ContractErrorCode.CORE_CONFIG_DELAY_OUT_OF_RANGE]:
+    "Config-change delay is outside the permitted range",
+  [ContractErrorCode.CORE_CONFIG_SNAPSHOT_NOT_FOUND]:
+    "Configuration snapshot not found",
+  [ContractErrorCode.CORE_CONFIG_CHANGE_DELAY_NOT_MET]:
+    "Config-change timelock has not elapsed",
+  [ContractErrorCode.CORE_RESTORE_NOT_PENDING]:
+    "No admin restore is pending",
+  [ContractErrorCode.CORE_RESTORE_SNAPSHOT_MISMATCH]:
+    "Snapshot ID does not match the pending admin restore",
+  [ContractErrorCode.CORE_RESTORE_EXPIRED]:
+    "Pending admin restore has expired",
+  [ContractErrorCode.CORE_REGISTRY_FULL]:
+    "Deployed-contract registry is full",
 
   // Escrow
   [ContractErrorCode.BOUNTY_EXISTS]: "Bounty with this ID already exists",
@@ -480,6 +548,30 @@ export const GOVERNANCE_ERROR_MAP: Record<number, ContractErrorCode> = {
   105: ContractErrorCode.ALREADY_INITIALIZED,
 };
 
+export const GRAINLIFY_CORE_ERROR_MAP: Record<number, ContractErrorCode> = {
+  1: ContractErrorCode.CORE_ALREADY_INITIALIZED,
+  2: ContractErrorCode.CORE_NOT_INITIALIZED,
+  3: ContractErrorCode.CORE_NOT_ADMIN,
+  101: ContractErrorCode.CORE_THRESHOLD_NOT_MET,
+  102: ContractErrorCode.CORE_PROPOSAL_NOT_FOUND,
+  103: ContractErrorCode.CORE_MIGRATION_COMMITMENT_NOT_FOUND,
+  104: ContractErrorCode.CORE_MIGRATION_HASH_MISMATCH,
+  105: ContractErrorCode.CORE_TIMELOCK_DELAY_TOO_HIGH,
+  106: ContractErrorCode.CORE_SNAPSHOT_RESTORE_ADMIN_PENDING,
+  107: ContractErrorCode.CORE_SNAPSHOT_PRUNED,
+  108: ContractErrorCode.CORE_INVALID_PAGINATION,
+  109: ContractErrorCode.CORE_CONFIG_CHANGE_NOT_FOUND,
+  110: ContractErrorCode.CORE_CONFIG_CHANGE_ALREADY_EXECUTED,
+  111: ContractErrorCode.CORE_CONFIG_CHANGE_CANCELLED,
+  112: ContractErrorCode.CORE_CONFIG_DELAY_OUT_OF_RANGE,
+  113: ContractErrorCode.CORE_CONFIG_SNAPSHOT_NOT_FOUND,
+  114: ContractErrorCode.CORE_CONFIG_CHANGE_DELAY_NOT_MET,
+  115: ContractErrorCode.CORE_RESTORE_NOT_PENDING,
+  116: ContractErrorCode.CORE_RESTORE_SNAPSHOT_MISMATCH,
+  117: ContractErrorCode.CORE_RESTORE_EXPIRED,
+  118: ContractErrorCode.CORE_REGISTRY_FULL,
+};
+
 export const CIRCUIT_BREAKER_ERROR_MAP: Record<number, ContractErrorCode> = {
   1001: ContractErrorCode.CIRCUIT_OPEN,
   1002: ContractErrorCode.CIRCUIT_TRANSFER_FAILED,
@@ -512,6 +604,8 @@ export function parseContractErrorByCode(
         return BOUNTY_ESCROW_ERROR_MAP;
       case "governance":
         return GOVERNANCE_ERROR_MAP;
+      case "grainlify_core":
+        return GRAINLIFY_CORE_ERROR_MAP;
       case "circuit_breaker":
         return CIRCUIT_BREAKER_ERROR_MAP;
       default:
@@ -545,7 +639,10 @@ export function createContractError(
   return new ContractError(message, errorCode);
 }
 
-export function parseContractError(error: any): ContractError {
+export function parseContractError(
+  error: any,
+  contract?: string,
+): ContractError {
   const errorMessage =
     error?.message || error?.toString() || "Unknown contract error";
 
@@ -567,9 +664,12 @@ export function parseContractError(error: any): ContractError {
 
   // Tertiary: numeric code embedded in Soroban host error string
   if (errorMessage.includes("Error(Contract, ")) {
-    const match = errorMessage.match(/Error\(Contract, (\d+)\)/);
+    const match = errorMessage.match(/Error\(Contract, #?(\d+)\)/);
     if (match) {
-      return resolveContractError(parseInt(match[1], 10));
+      const code = parseInt(match[1], 10);
+      return contract
+        ? parseContractErrorByCode(code, contract)
+        : resolveContractError(code);
     }
   }
 
