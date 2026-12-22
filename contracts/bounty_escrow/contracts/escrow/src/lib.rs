@@ -2252,6 +2252,8 @@ mod test_front_running_ordering;
 #[cfg(test)]
 mod test_invariants;
 #[cfg(test)]
+mod test_multitoken_invariants;
+#[cfg(test)]
 mod test_lifecycle;
 #[cfg(test)]
 mod test_metadata;
