@@ -13,7 +13,7 @@ run_suite() {
     cargo test -- --nocapture test_property_fuzz
     cargo test -- --nocapture test_fuzz
     cargo test -- --nocapture test_stress
-    cargo test -- --nocapture test_gas
+    cargo test -- --nocapture --ignored gas_profile
   )
 }
 

@@ -3857,6 +3857,12 @@ mod test_conversion;
 #[cfg(test)]
 mod test_gas_ci_thresholds;
 
+#[cfg(test)]
+mod test_gas;
+
+#[cfg(test)]
+mod test_gas_budget;
+
 // TODO(drips-wave): re-enable — test_batch_lock_funds_soa_auth.rs is declared but was never committed
 
 #[cfg(test)]

@@ -21,24 +21,20 @@ Numbers are **deterministic per binary build** and safe to version-control.
 
 ## How to Reproduce
 
+The profiler tests are `#[ignore]`, so the default test run skips them. Pass
+`--ignored` to run them:
+
 ```bash
 # Re-run the full profiling suite (prints all Markdown tables)
-cargo test gas_profile -- --nocapture --test-threads=1
+cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1
 
 # Run just the consolidated summary table
-cargo test gas_profile_scaling_summary -- --nocapture
+cargo test -p bounty-escrow gas_profile_scaling_summary -- --ignored --nocapture
 
 # Run a specific flow
-cargo test gas_profile_lock   -- --nocapture
-cargo test gas_profile_refund -- --nocapture
-cargo test gas_profile_batch  -- --nocapture
-```
-
-Place `test_gas_profiling.rs` alongside the other test modules and add this line to `lib.rs`:
-
-```rust
-#[cfg(test)]
-mod test_gas_profiling;
+cargo test -p bounty-escrow gas_profile_lock   -- --ignored --nocapture
+cargo test -p bounty-escrow gas_profile_refund -- --ignored --nocapture
+cargo test -p bounty-escrow gas_profile_batch  -- --ignored --nocapture
 ```
 
 ---
@@ -58,30 +54,32 @@ transaction that exceeds either is immediately rejected.
 
 ## Per-Operation Costs
 
-> Numbers below are **representative** — fill in the `???` columns by running the profiler once.
+> Numbers below were measured by the profiler with the command in *How to Reproduce*.
 
 | Operation | CPU Instructions | Mem Bytes | Notes |
 |---|---|---|---|
-| `init` | ??? | ??? | One-time per contract deployment |
-| `lock_funds` | ??? | ??? | Single bounty, amount=1000 |
-| `release_funds` | ??? | ??? | Full release to contributor |
-| `partial_release` (400/1000) | ??? | ??? | First tranche |
-| `partial_release` (400/400) | ??? | ??? | Final tranche — closes escrow |
-| `refund` (after deadline) | ??? | ??? | Standard path |
-| `refund` (admin-approved full) | ??? | ??? | Before deadline, admin pre-approved |
-| `refund` (admin-approved partial) | ??? | ??? | 400 of 1000 refunded |
-| `approve_refund` | ??? | ??? | Admin approval write |
-| `set_paused` (all=true) | ??? | ??? | Pause lock + release + refund |
-| `set_paused` (all=false) | ??? | ??? | Full unpause |
-| `authorize_claim` | ??? | ??? | Admin sets up claim window |
-| `claim` | ??? | ??? | Beneficiary executes |
-| `cancel_pending_claim` | ??? | ??? | Admin cancels before expiry |
-| `update_anti_abuse_config` | ??? | ??? | Window + rate + cooldown update |
-| `set_whitelist` (add) | ??? | ??? | Exempts address from rate limit |
-| `get_escrow_info` | ??? | ??? | View — 1 escrow |
-| `get_aggregate_stats` (10) | ??? | ??? | Iterates 10 escrows |
-| `query_escrows_by_status` (10) | ??? | ??? | Filtered paginated query |
-| `get_refund_eligibility` | ??? | ??? | View — checks deadline + approval |
+| `init` | 115246 | 10359 | One-time per contract deployment |
+| `lock_funds` | 756439 | 105677 | Single bounty, amount=1000 |
+| `release_funds` | 751231 | 101993 | Full release to contributor |
+| `partial_release` (400/1000) | 582533 | 81188 | First tranche |
+| `partial_release` (400/400) | 749103 | 104839 | Final tranche — closes escrow |
+| `refund` (after deadline) | 842381 | 121815 | Standard path |
+| `refund` (admin-approved full) | 868725 | 126091 | Before deadline, admin pre-approved |
+| `refund` (admin-approved partial) | 755210 | 108482 | 400 of 1000 refunded |
+| `approve_refund` | 252784 | 37117 | Admin approval write |
+| `set_paused` (all=true) | 167996 | 23512 | Pause lock + release + refund |
+| `set_paused` (all=false) | 193370 | 27709 | Full unpause |
+| `authorize_claim` | 258437 | 42544 | Admin sets up claim window |
+| `claim` | 885249 | 127468 | Beneficiary executes |
+| `cancel_pending_claim` | 152310 | 25908 | Admin cancels before expiry |
+| `set_whitelist` (add) | 157070 | 21709 | Exempts address from rate limit |
+| `get_escrow_info` | 106561 | 14626 | View — 1 escrow |
+| `get_aggregate_stats` (10) | 251718 | 27210 | Iterates 10 escrows |
+| `query_escrows_by_status` (10) | 351099 | 37510 | Filtered paginated query |
+| `get_refund_eligibility` | 184227 | 27768 | View — checks deadline + approval |
+
+A `lock_funds` call on the 10th bounty (index length 9) costs 1024821 CPU and 146890 memory
+bytes. The first `lock_funds` on an empty index costs 756439 CPU and 105677 memory bytes.
 
 ---
 
@@ -89,10 +87,23 @@ transaction that exceeds either is immediately rejected.
 
 > `batch_lock_funds` — single whitelisted depositor, amount=100 each, `MAX_BATCH_SIZE = 20`
 
+| Batch size n | Total CPU | Total Mem | CPU / item | Mem / item |
+|---|---|---|---|---|
+| 1 | 717978 | 101165 | 717978 | 101165 |
+| 5 | 2568653 | 346409 | 513730 | 69281 |
+| 10 | 5204254 | 731819 | 520425 | 73181 |
+| 20 | 11448967 | 1769289 | 572448 | 88464 |
 
 ## Batch Release Scaling
 
 > `batch_release_funds` — amount=1000 each, `MAX_BATCH_SIZE = 20`
+
+| Batch size n | Total CPU | Total Mem | CPU / item | Mem / item |
+|---|---|---|---|---|
+| 1 | 864905 | 121963 | 864905 | 121963 |
+| 5 | 3320869 | 452683 | 664173 | 90536 |
+| 10 | 6733319 | 1007998 | 673331 | 100799 |
+| 20 | 15454645 | 2599278 | 772732 | 129963 |
 
 **Note:** Each `lock_funds` appends to both `EscrowIndex` (all bounties) and
 `DepositorIndex(address)`. As these grow, read-modify-write cost increases linearly. This is not a
@@ -159,8 +170,8 @@ All gas measurements in this suite are **deterministic per binary build**:
 - `env.budget().reset_unlimited()` resets counters to zero before measurement
 - `env.budget()` meters accumulate deterministically for fixed inputs
 
-**Result:** Running `cargo test gas_profile -- --nocapture` twice on the same binary
-prints **identical** CPU and memory numbers every time.
+**Result:** Running `cargo test gas_profile -- --ignored --nocapture` twice on the same
+binary prints **identical** CPU and memory numbers every time.
 
 ### What Changes the Numbers
 
