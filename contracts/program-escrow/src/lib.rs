@@ -304,6 +304,12 @@ mod test_circuit_breaker_threshold;
 mod fot_routing;
 mod reputation;
 #[cfg(test)]
+mod test_allowance;
+#[cfg(test)]
+mod test_draft_state;
+#[cfg(test)]
+mod test_fee_on_transfer;
+#[cfg(test)]
 mod test_fot_routing;
 #[cfg(test)]
 mod test_metadata_tagging;
@@ -2019,6 +2025,141 @@ impl ProgramEscrowContract {
             },
         );
 
+        program_data
+    }
+
+    /// Lock funds into the program escrow by pulling them from `depositor`
+    /// through a SEP-41 `transfer_from` allowance.
+    ///
+    /// The amount actually received by the contract is measured as the token
+    /// balance delta across the transfer, so fee-on-transfer tokens credit only
+    /// what arrives. The depositor must authorize the call and have approved the
+    /// contract for at least `amount`.
+    ///
+    /// # Arguments
+    /// * `amount` - Gross amount to pull from the depositor
+    /// * `depositor` - Address whose allowance funds the lock
+    ///
+    /// # Returns
+    /// Updated ProgramData with the actually received funds credited
+    pub fn lock_program_funds_from(env: Env, amount: i128, depositor: Address) -> ProgramData {
+        // Validation precedence mirrors `lock_program_funds`.
+        // 1. Contract initialized
+        if !env.storage().instance().has(&PROGRAM_DATA) {
+            panic_with_error!(&env, &ContractError::ProgramInitFailed);
+        }
+
+        let mut program_data: ProgramData = env
+            .storage()
+            .instance()
+            .get(&PROGRAM_DATA)
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::ProgramInitFailed));
+
+        // 2. Operational state: paused / maintenance
+        if Self::check_paused(&env, Some(&program_data.program_id), symbol_short!("lock")) {
+            panic_with_error!(&env, &ContractError::Paused);
+        }
+
+        // 3. Read-only mode
+        Self::require_not_read_only(&env);
+
+        // 4. Draft programs must be published before funds can be locked
+        if program_data.status == ProgramStatus::Draft {
+            panic_with_error!(&env, &ContractError::ProgramNotActive);
+        }
+
+        // 5. Input validation
+        if amount <= 0 {
+            panic_with_error!(&env, &ContractError::InvalidAmount);
+        }
+
+        let contract_address = env.current_contract_address();
+        let token_client = token::Client::new(&env, &program_data.token_address);
+
+        // Hold the guard across the external token calls (transfer_from + fee transfer).
+        reentrancy_guard::acquire(&env);
+        depositor.require_auth();
+
+        let balance_before = token_client.balance(&contract_address);
+        if token_client
+            .try_transfer_from(&contract_address, &depositor, &contract_address, &amount)
+            .is_err()
+        {
+            panic_with_error!(&env, &ContractError::TokenTransferFailed);
+        }
+        let balance_after = token_client.balance(&contract_address);
+
+        // Credit only what actually arrived (fee-on-transfer safe).
+        let actual_received = balance_after.checked_sub(balance_before).unwrap_or(0);
+        if actual_received <= 0 {
+            panic_with_error!(&env, &ContractError::TokenTransferFailed);
+        }
+
+        let fee_config = Self::get_fee_config_internal(&env);
+        let fee_amount = Self::combined_fee_amount(
+            &env,
+            actual_received,
+            fee_config.lock_fee_rate,
+            fee_config.lock_fixed_fee,
+            fee_config.fee_enabled,
+        );
+        let net_amount = actual_received.checked_sub(fee_amount).unwrap_or(0);
+        if net_amount <= 0 {
+            panic_with_error!(&env, &ContractError::LockFeeExceedsAmount);
+        }
+
+        if fee_amount > 0 {
+            let (reserve_share, recipient_share) =
+                Self::split_fee_for_reserve(fee_amount, fee_config.insurance_reserve_bps);
+            if recipient_share > 0 {
+                token_client.transfer(
+                    &contract_address,
+                    &fee_config.fee_recipient,
+                    &recipient_share,
+                );
+            }
+            Self::accrue_insurance_reserve(&env, reserve_share);
+            Self::emit_fee_collected(
+                &env,
+                symbol_short!("lock"),
+                fee_amount,
+                fee_config.lock_fee_rate,
+                fee_config.lock_fixed_fee,
+                fee_config.fee_recipient.clone(),
+            );
+        }
+
+        program_data.total_funds = program_data
+            .total_funds
+            .checked_add(actual_received)
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::Overflow));
+
+        program_data.remaining_balance = program_data
+            .remaining_balance
+            .checked_add(net_amount)
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::Overflow));
+
+        // Store updated data — sync both legacy PROGRAM_DATA and keyed program storage
+        let program_id_sync = program_data.program_id.clone();
+        env.storage().instance().set(&PROGRAM_DATA, &program_data);
+        let program_key_sync = DataKey::Program(program_id_sync);
+        if env.storage().instance().has(&program_key_sync) {
+            env.storage()
+                .instance()
+                .set(&program_key_sync, &program_data);
+        }
+
+        env.events().publish(
+            (FUNDS_LOCKED,),
+            FundsLockedEvent {
+                version: EVENT_VERSION_V2,
+                program_id: program_data.program_id.clone(),
+                amount: net_amount,
+                remaining_balance: program_data.remaining_balance,
+            },
+        );
+
+        reentrancy_guard::release(&env);
         program_data
     }
 
