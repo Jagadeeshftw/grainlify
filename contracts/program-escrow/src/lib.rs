@@ -385,6 +385,10 @@ mod test_program_queries;
 mod test_set_paused_idempotency;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod test_error_discrimination;
+#[cfg(test)]
+mod test_deterministic_error_ordering;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Read-only mode types (referenced by test_read_only_mode.rs)
@@ -7639,7 +7643,7 @@ impl ProgramEscrowContract {
 
         // Only one active dispute at a time
         if Self::dispute_state(&env) == DisputeState::Open {
-            panic_with_error!(&env, &ContractError::NoActiveDispute);
+            panic_with_error!(&env, &ContractError::DisputeAlreadyOpen);
         }
 
         let now = env.ledger().timestamp();

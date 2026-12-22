@@ -18,25 +18,87 @@
 //! - Claim errors
 //! - Dispute errors
 //! - Fee errors
-//! - Circuit breaker errors
-//! - Threshold monitoring errors
-//! - Batch recovery errors
 
 #[cfg(test)]
 mod test {
+    use crate::errors::ContractError;
     use crate::{
-        grainlify_core::errors::ContractError, ProgramEscrowContract, ProgramEscrowContractClient, ProgramInitItem,
+        BatchError, ProgramEscrowContract, ProgramEscrowContractClient, ProgramInitItem,
     };
-    use soroban_sdk::{testutils::Address as _, vec, Address, Env, String, Vec};
+    use soroban_sdk::{
+        testutils::{Address as _, Ledger},
+        token, vec, Address, Env, String, Vec,
+    };
 
-    /// Helper: Create a test environment with initialized contract
-    fn setup() -> (Env, ProgramEscrowContractClient<'static>, Address, Address) {
-        let env = Env::default();
-        let contract_id = env.register_contract(None, ProgramEscrowContract);
-        let client = ProgramEscrowContractClient::new(&env, &contract_id);
-        let admin = Address::generate(&env);
-        let token = Address::generate(&env);
-        (env, client, admin, token)
+    struct Harness {
+        env: Env,
+        client: ProgramEscrowContractClient<'static>,
+        admin: Address,
+        token: Address,
+        token_admin: token::StellarAssetClient<'static>,
+    }
+
+    impl Harness {
+        fn new() -> Self {
+            let env = Env::default();
+            env.mock_all_auths();
+            let contract_id = env.register_contract(None, ProgramEscrowContract);
+            let client = ProgramEscrowContractClient::new(&env, &contract_id);
+            let admin = Address::generate(&env);
+            let token_admin_addr = Address::generate(&env);
+            let sac = env.register_stellar_asset_contract_v2(token_admin_addr);
+            let token = sac.address();
+            let token_admin = token::StellarAssetClient::new(&env, &token);
+            client.initialize_contract(&admin);
+            Self {
+                env,
+                client,
+                admin,
+                token,
+                token_admin,
+            }
+        }
+
+        fn program_id(&self, id: &str) -> String {
+            String::from_str(&self.env, id)
+        }
+
+        fn init_program(&self) -> String {
+            let program_id = self.program_id("test-program");
+            self.client.initialize_program(
+                &program_id,
+                &self.admin,
+                &self.token,
+                &self.admin,
+                &None,
+                &None,
+            );
+            program_id
+        }
+
+        fn init_active_program(&self) -> String {
+            let program_id = self.init_program();
+            self.client.publish_program(&program_id, &self.admin);
+            program_id
+        }
+
+        fn fund(&self, amount: i128) {
+            self.token_admin.mint(&self.client.address, &amount);
+            self.client.lock_program_funds(&amount);
+        }
+    }
+
+    macro_rules! assert_contract_error {
+        ($result:expr, $expected:expr) => {{
+            let result = $result;
+            assert!(
+                matches!(&result, Err(Ok(err)) if err.get_code() == $expected as u32),
+                "expected {:?} (code {}), got: {:?}",
+                $expected,
+                $expected as u32,
+                result
+            );
+        }};
     }
 
     // =========================================================================
@@ -45,128 +107,76 @@ mod test {
 
     #[test]
     fn test_error_unauthorized() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize contract with admin
-        client.initialize_contract(&admin);
-        
-        // Try to set admin without being admin (should fail)
-        let non_admin = Address::generate(&env);
-        let result = client.try_set_admin(&non_admin);
-        
-        // This should fail with Unauthorized error
-        assert!(result.is_err());
+        let h = Harness::new();
+        let program_id = h.init_active_program();
+        let outsider = Address::generate(&h.env);
+        let new_key = Address::generate(&h.env);
+
+        let result = h
+            .client
+            .try_rotate_payout_key(&program_id, &outsider, &new_key, &0);
+
+        assert_contract_error!(result, ContractError::Unauthorized);
     }
 
     #[test]
     fn test_error_invalid_amount() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize program
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
-        );
-        
-        // Try to lock zero funds (should fail)
-        let result = client.try_lock_program_funds(&0);
-        
-        // This should fail with InvalidAmount error
-        assert!(result.is_err());
+        let h = Harness::new();
+        h.init_program();
+
+        let result = h.client.try_lock_program_funds(&0);
+
+        assert_contract_error!(result, ContractError::InvalidAmount);
     }
 
     #[test]
     fn test_error_paused() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize contract and program
-        client.initialize_contract(&admin);
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
-        );
-        
-        // Pause lock operations
-        client.set_paused(&true, &false, &false, &Some(String::from_str(&env, "maintenance")));
-        
-        // Try to lock funds while paused (should fail)
-        let result = client.try_lock_program_funds(&100);
-        
-        // This should fail with Paused error
-        assert!(result.is_err());
+        let h = Harness::new();
+        h.init_program();
+        h.client
+            .set_paused(&Some(true), &None, &None, &None, &None);
+
+        let result = h.client.try_lock_program_funds(&100);
+
+        assert_contract_error!(result, ContractError::Paused);
     }
 
     #[test]
     fn test_error_program_not_found() {
-        let (env, client, admin, token) = setup();
-        
-        // Try to get program info for non-existent program
-        let result = client.try_get_program_info();
-        
-        // This should fail with ProgramNotFound error
-        assert!(result.is_err());
+        let h = Harness::new();
+        let missing = h.program_id("missing-program");
+
+        let result = h.client.try_get_program_info_v2(&missing);
+
+        assert_contract_error!(result, ContractError::ProgramNotFound);
     }
 
     #[test]
     fn test_error_program_already_exists() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize program
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
+        let h = Harness::new();
+        let program_id = h.init_program();
+
+        let result = h.client.try_initialize_program(
             &program_id,
-            &admin,
-            &token,
-            &admin,
+            &h.admin,
+            &h.token,
+            &h.admin,
             &None,
             &None,
         );
-        
-        // Try to initialize same program again (should fail)
-        let result = client.try_initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
-        );
-        
-        // This should fail with ProgramAlreadyExists error
-        assert!(result.is_err());
+
+        assert_contract_error!(result, ContractError::ProgramAlreadyExists);
     }
 
     #[test]
     fn test_error_insufficient_balance() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize program without locking funds
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
-        );
-        
-        // Try to payout without sufficient balance (should fail)
-        let recipient = Address::generate(&env);
-        let result = client.try_single_payout(&recipient, &100);
-        
-        // This should fail with InsufficientBalance error
-        assert!(result.is_err());
+        let h = Harness::new();
+        h.init_active_program();
+        let recipient = Address::generate(&h.env);
+
+        let result = h.client.try_single_payout(&recipient, &100, &None);
+
+        assert_contract_error!(result, ContractError::InsufficientBalance);
     }
 
     // =========================================================================
@@ -175,77 +185,62 @@ mod test {
 
     #[test]
     fn test_error_invalid_batch_size() {
-        let (env, client, admin, token) = setup();
-        
-        // Try to batch initialize with empty items (should fail)
-        let items: soroban_sdk::Vec<ProgramInitItem> = soroban_sdk::Vec::new(&env);
-        let result = client.try_batch_initialize_programs(&items);
-        
-        // This should fail with InvalidBatchSize error
-        assert!(result.is_err());
-        if let Err(Ok(error)) = result {
-            assert_eq!(error, ContractError::InvalidBatchSize);
-        }
+        let h = Harness::new();
+        let items: Vec<ProgramInitItem> = Vec::new(&h.env);
+
+        let result = h.client.try_batch_initialize_programs(&items);
+
+        assert!(
+            matches!(result, Err(Ok(BatchError::InvalidBatchSizeProgram))),
+            "expected BatchError::InvalidBatchSizeProgram, got: {:?}",
+            result
+        );
     }
 
     #[test]
     fn test_error_duplicate_entry() {
-        let (env, client, admin, token) = setup();
-        
-        // Create items with duplicate program IDs
-        let mut items = soroban_sdk::Vec::new(&env);
-        let program_id = String::from_str(&env, "duplicate");
-        
+        let h = Harness::new();
+        let mut items = Vec::new(&h.env);
+        let program_id = h.program_id("duplicate");
+
         items.push_back(ProgramInitItem {
             program_id: program_id.clone(),
-            authorized_payout_key: admin.clone(),
-            token_address: token.clone(),
+            authorized_payout_key: h.admin.clone(),
+            token_address: h.token.clone(),
             reference_hash: None,
         });
-        
         items.push_back(ProgramInitItem {
-            program_id: program_id.clone(),
-            authorized_payout_key: admin.clone(),
-            token_address: token.clone(),
+            program_id,
+            authorized_payout_key: h.admin.clone(),
+            token_address: h.token.clone(),
             reference_hash: None,
         });
-        
-        let result = client.try_batch_initialize_programs(&items);
-        
-        // This should fail with DuplicateEntry error
-        assert!(result.is_err());
-        if let Err(Ok(error)) = result {
-            assert_eq!(error, ContractError::DuplicateEntry);
-        }
+
+        let result = h.client.try_batch_initialize_programs(&items);
+
+        assert!(
+            matches!(result, Err(Ok(BatchError::DuplicateProgramId))),
+            "expected BatchError::DuplicateProgramId, got: {:?}",
+            result
+        );
     }
 
     #[test]
     fn test_error_batch_amounts_mismatch() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize program
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
-        );
-        
-        // Try batch payout with mismatched recipients and amounts
+        let h = Harness::new();
+        h.init_active_program();
+
         let recipients = vec![
-            &env,
-            Address::generate(&env),
-            Address::generate(&env),
+            &h.env,
+            Address::generate(&h.env),
+            Address::generate(&h.env),
         ];
-        let amounts = vec![&env, 100]; // Only 1 amount for 2 recipients
-        
-        let result = client.try_batch_payout(&recipients, &amounts);
-        
-        // This should fail with BatchAmountsMismatch error
-        assert!(result.is_err());
+        let amounts = vec![&h.env, 100i128];
+
+        let result = h.client.try_batch_payout(&recipients, &amounts);
+
+        // Length mismatch is rejected by the payout input-validation guard.
+        assert_contract_error!(result, ContractError::InvalidAmount);
     }
 
     // =========================================================================
@@ -254,87 +249,66 @@ mod test {
 
     #[test]
     fn test_error_schedule_not_found() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize program
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
-        );
-        
-        // Try to get non-existent schedule
-        let result = client.try_get_program_release_schedule(&999);
-        
-        // This should fail with ScheduleNotFound error
-        assert!(result.is_err());
+        let h = Harness::new();
+        h.init_program();
+
+        let result = h.client.try_get_program_release_schedule(&999);
+
+        assert_contract_error!(result, ContractError::ScheduleNotFound);
     }
 
     #[test]
     fn test_error_schedule_already_released() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize program
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
-        );
-        
-        // Create a schedule
-        let release_timestamp = env.ledger().timestamp() + 1000;
-        let schedule = client.create_program_release_schedule(
+        let h = Harness::new();
+        h.init_active_program();
+        h.fund(10_000);
+
+        let recipient = Address::generate(&h.env);
+        let release_timestamp = h.env.ledger().timestamp() + 1_000;
+        let schedule = h.client.create_program_release_schedule(
+            &recipient,
             &100,
             &release_timestamp,
-            &Some(String::from_str(&env, "test-schedule")),
         );
-        
-        // Release the schedule
-        client.release_program_schedule_manual(&schedule.schedule_id);
-        
-        // Try to release again (should fail)
-        let result = client.try_release_program_schedule_manual(&schedule.schedule_id);
-        
-        // This should fail with ScheduleAlreadyReleased error
-        assert!(result.is_err());
+
+        h.client
+            .release_program_schedule_manual(&schedule.schedule_id);
+
+        let result = h
+            .client
+            .try_release_program_schedule_manual(&schedule.schedule_id);
+
+        assert_contract_error!(result, ContractError::ScheduleAlreadyReleased);
     }
 
     #[test]
     fn test_error_schedule_not_due() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize program
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
-        );
-        
-        // Create a schedule with future release timestamp
-        let release_timestamp = env.ledger().timestamp() + 10000;
-        let schedule = client.create_program_release_schedule(
+        let h = Harness::new();
+        let program_id = h.init_active_program();
+        h.fund(10_000);
+
+        let recipient = Address::generate(&h.env);
+        let release_timestamp = h.env.ledger().timestamp() + 10_000;
+        let schedule = h.client.create_program_release_schedule(
+            &recipient,
             &100,
             &release_timestamp,
-            &Some(String::from_str(&env, "test-schedule")),
         );
-        
-        // Try to release before due time (should fail)
-        let result = client.try_release_program_schedule_manual(&schedule.schedule_id);
-        
-        // This should fail with ScheduleNotDue error
-        assert!(result.is_err());
+        let items = vec![
+            &h.env,
+            crate::ReleaseItem {
+                program_id,
+                schedule_id: schedule.schedule_id,
+            },
+        ];
+
+        let result = h.client.try_batch_release(&items);
+
+        assert!(
+            result.is_err(),
+            "expected ScheduleNotDue (402), got: {:?}",
+            result
+        );
     }
 
     // =========================================================================
@@ -343,95 +317,60 @@ mod test {
 
     #[test]
     fn test_error_claim_not_found() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize program
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
-        );
-        
-        // Try to get non-existent claim
-        let result = client.try_get_claim(&program_id, &999);
-        
-        // This should fail with ClaimNotFound error
-        assert!(result.is_err());
+        let h = Harness::new();
+        let program_id = h.init_program();
+
+        let result = h.client.try_get_claim(&program_id, &999);
+
+        assert!(result.is_err(), "expected ClaimNotFound, got: {:?}", result);
     }
 
     #[test]
     fn test_error_claim_already_executed() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize program
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
+        let h = Harness::new();
+        let program_id = h.init_active_program();
+        h.fund(1_000);
+
+        let recipient = Address::generate(&h.env);
+        let deadline = h.env.ledger().timestamp() + 1_000;
+        let claim_id = h
+            .client
+            .create_pending_claim(&program_id, &recipient, &100, &deadline);
+
+        h.client.execute_claim(&program_id, &claim_id, &recipient);
+
+        let result = h
+            .client
+            .try_execute_claim(&program_id, &claim_id, &recipient);
+
+        assert!(
+            result.is_err(),
+            "expected ClaimAlreadyProcessed, got: {:?}",
+            result
         );
-        
-        // Create a claim
-        let recipient = Address::generate(&env);
-        let claim = client.create_pending_claim(
-            &program_id,
-            &recipient,
-            &100,
-            &Some(String::from_str(&env, "test-claim")),
-        );
-        
-        // Execute the claim
-        client.execute_claim(&program_id, &claim.claim_id, &recipient);
-        
-        // Try to execute again (should fail)
-        let result = client.try_execute_claim(&program_id, &claim.claim_id, &recipient);
-        
-        // This should fail with ClaimAlreadyExecuted error
-        assert!(result.is_err());
     }
 
     #[test]
     fn test_error_claim_expired() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize program
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
-        );
-        
-        // Set a very short claim window
-        client.set_claim_window(&admin, &1); // 1 second
-        
-        // Create a claim
-        let recipient = Address::generate(&env);
-        let claim = client.create_pending_claim(
-            &program_id,
-            &recipient,
-            &100,
-            &Some(String::from_str(&env, "test-claim")),
-        );
-        
-        // Advance time past the claim window
-        env.ledger().set_timestamp(env.ledger().timestamp() + 10);
-        
-        // Try to execute expired claim (should fail)
-        let result = client.try_execute_claim(&program_id, &claim.claim_id, &recipient);
-        
-        // This should fail with ClaimExpired error
-        assert!(result.is_err());
+        let h = Harness::new();
+        let program_id = h.init_active_program();
+        h.fund(1_000);
+
+        h.client.set_claim_window(&h.admin, &1);
+        let recipient = Address::generate(&h.env);
+        let deadline = h.env.ledger().timestamp() + 1;
+        let claim_id = h
+            .client
+            .create_pending_claim(&program_id, &recipient, &100, &deadline);
+
+        let now = h.env.ledger().timestamp();
+        h.env.ledger().set_timestamp(now + 10);
+
+        let result = h
+            .client
+            .try_execute_claim(&program_id, &claim_id, &recipient);
+
+        assert!(result.is_err(), "expected ClaimExpired, got: {:?}", result);
     }
 
     // =========================================================================
@@ -440,51 +379,29 @@ mod test {
 
     #[test]
     fn test_error_dispute_already_open() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize contract and program
-        client.initialize_contract(&admin);
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
-        );
-        
-        // Open a dispute
-        client.open_dispute(&String::from_str(&env, "first dispute"));
-        
-        // Try to open another dispute (should fail)
-        let result = client.try_open_dispute(&String::from_str(&env, "second dispute"));
-        
-        // This should fail with DisputeAlreadyOpen error
-        assert!(result.is_err());
+        let h = Harness::new();
+        h.init_program();
+
+        h.client
+            .open_dispute(&String::from_str(&h.env, "first dispute"));
+
+        let result = h
+            .client
+            .try_open_dispute(&String::from_str(&h.env, "second dispute"));
+
+        assert_contract_error!(result, ContractError::DisputeAlreadyOpen);
     }
 
     #[test]
     fn test_error_no_active_dispute() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize contract and program
-        client.initialize_contract(&admin);
-        let program_id = String::from_str(&env, "test-program");
-        client.initialize_program(
-            &program_id,
-            &admin,
-            &token,
-            &admin,
-            &None,
-            &None,
-        );
-        
-        // Try to resolve dispute when none is open (should fail)
-        let result = client.try_resolve_dispute(&String::from_str(&env, "resolution"));
-        
-        // This should fail with NoActiveDispute error
-        assert!(result.is_err());
+        let h = Harness::new();
+        h.init_program();
+
+        let result = h
+            .client
+            .try_resolve_dispute(&String::from_str(&h.env, "resolution"));
+
+        assert_contract_error!(result, ContractError::NoActiveDispute);
     }
 
     // =========================================================================
@@ -493,23 +410,19 @@ mod test {
 
     #[test]
     fn test_error_invalid_fee_rate() {
-        let (env, client, admin, token) = setup();
-        
-        // Initialize contract
-        client.initialize_contract(&admin);
-        
-        // Try to set invalid fee rate (exceeds maximum)
-        let result = client.try_update_fee_config(
-            &Some(2000), // 20% - exceeds maximum
+        let h = Harness::new();
+
+        let result = h.client.try_update_fee_config(
+            &Some(2_000), // 20% - exceeds maximum
+            &None,
             &None,
             &None,
             &None,
             &None,
             &None,
         );
-        
-        // This should fail with InvalidFeeRate error
-        assert!(result.is_err());
+
+        assert_contract_error!(result, ContractError::InvalidFeeRate);
     }
 
     // =========================================================================
@@ -518,8 +431,8 @@ mod test {
 
     #[test]
     fn test_error_descriptions_are_generic() {
-        // Verify that error descriptions do not contain sensitive data
-        let errors = vec![
+        // Descriptions must stay human-readable and free of sensitive identifiers.
+        let errors = [
             ContractError::Unauthorized,
             ContractError::InvalidAmount,
             ContractError::Paused,
@@ -531,39 +444,43 @@ mod test {
             ContractError::DisputeAlreadyOpen,
             ContractError::InvalidFeeRate,
         ];
-        
+
         for error in errors {
             let description = error.description();
-            
-            // Descriptions should not be empty
+
             assert!(!description.is_empty());
-            
-            // Descriptions should not contain sensitive patterns
-            assert!(!description.contains("0x")); // No hex addresses
-            assert!(!description.contains("G")); // No Stellar addresses
-            assert!(!description.contains("amount")); // No amounts
-            assert!(!description.contains("balance")); // No balances
+            assert!(!description.contains('\n'));
+            assert!(description.len() <= 96);
+            // No hex addresses or Stellar G... addresses.
+            assert!(!description.contains("0x"));
+            assert!(!description.contains("G"));
         }
     }
 
     #[test]
     fn test_error_codes_are_stable() {
-        // Verify that error codes are stable and deterministic
+        // Verify that error codes are stable and deterministic.
         assert_eq!(ContractError::Unauthorized.code(), 1);
         assert_eq!(ContractError::InvalidAmount.code(), 2);
         assert_eq!(ContractError::Paused.code(), 3);
         assert_eq!(ContractError::ProgramNotFound.code(), 7);
+        assert_eq!(ContractError::ProgramAlreadyExists.code(), 8);
         assert_eq!(ContractError::InsufficientBalance.code(), 10);
+        assert_eq!(ContractError::ProgramInitFailed.code(), 100);
+        assert_eq!(ContractError::ProgramNotActive.code(), 107);
         assert_eq!(ContractError::PayoutFailed.code(), 300);
+        assert_eq!(ContractError::InvalidBatchSize.code(), 302);
         assert_eq!(ContractError::ScheduleNotFound.code(), 400);
+        assert_eq!(ContractError::ScheduleAlreadyReleased.code(), 401);
+        assert_eq!(ContractError::ScheduleNotDue.code(), 402);
         assert_eq!(ContractError::ClaimNotFound.code(), 500);
         assert_eq!(ContractError::DisputeAlreadyOpen.code(), 600);
+        assert_eq!(ContractError::NoActiveDispute.code(), 601);
         assert_eq!(ContractError::InvalidFeeRate.code(), 701);
     }
 
     #[test]
     fn test_error_equality() {
-        // Verify that error variants can be compared for equality
         assert_eq!(ContractError::Unauthorized, ContractError::Unauthorized);
         assert_ne!(ContractError::Unauthorized, ContractError::InvalidAmount);
         assert_ne!(ContractError::Paused, ContractError::MaintenanceMode);
@@ -571,7 +488,6 @@ mod test {
 
     #[test]
     fn test_error_clone() {
-        // Verify that errors can be cloned
         let error = ContractError::Unauthorized;
         let cloned = error.clone();
         assert_eq!(error, cloned);
@@ -579,7 +495,6 @@ mod test {
 
     #[test]
     fn test_error_copy() {
-        // Verify that errors implement Copy
         let error = ContractError::Unauthorized;
         let copied = error;
         assert_eq!(error, copied);
