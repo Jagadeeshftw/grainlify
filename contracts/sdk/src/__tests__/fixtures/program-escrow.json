@@ -1,0 +1,238 @@
+[
+  {
+    "name": "ProgramInitializedEvent",
+    "source": "contracts/program-escrow/src/types.rs",
+    "fields": [
+      {
+        "name": "version",
+        "type": "u32"
+      },
+      {
+        "name": "program_id",
+        "type": "String"
+      },
+      {
+        "name": "authorized_payout_key",
+        "type": "Address"
+      },
+      {
+        "name": "token_address",
+        "type": "Address"
+      },
+      {
+        "name": "total_funds",
+        "type": "i128"
+      }
+    ],
+    "version": 2,
+    "topic": [
+      "AAAADwAAAAdQcmdJbml0AA=="
+    ],
+    "value": "AAAAEQAAAAEAAAAFAAAADwAAABVhdXRob3JpemVkX3BheW91dF9rZXkAAAAAAAASAAAAAAAAAAABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAAA8AAAAKcHJvZ3JhbV9pZAAAAAAADgAAAAxwcm9ncmFtLTIxNzUAAAAPAAAADXRva2VuX2FkZHJlc3MAAAAAAAASAAAAAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAAAADwAAAAt0b3RhbF9mdW5kcwAAAAAKAAAAEAAAAAAAAAAAAAAAewAAAA8AAAAHdmVyc2lvbgAAAAADAAAAAg==",
+    "expected": {
+      "program_id": "program-2175",
+      "authorized_payout_key": "GAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQDZ7H",
+      "token_address": "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ",
+      "total_funds": {
+        "$bigint": "1267650600228229401496703205499"
+      }
+    }
+  },
+  {
+    "name": "FundsLockedEvent",
+    "source": "contracts/program-escrow/src/types.rs",
+    "fields": [
+      {
+        "name": "version",
+        "type": "u32"
+      },
+      {
+        "name": "program_id",
+        "type": "String"
+      },
+      {
+        "name": "amount",
+        "type": "i128"
+      },
+      {
+        "name": "remaining_balance",
+        "type": "i128"
+      }
+    ],
+    "version": 2,
+    "topic": [
+      "AAAADwAAAAhGbmRzTG9jaw=="
+    ],
+    "value": "AAAAEQAAAAEAAAAEAAAADwAAAAZhbW91bnQAAAAAAAoAAAAQAAAAAAAAAAAAAAB7AAAADwAAAApwcm9ncmFtX2lkAAAAAAAOAAAADHByb2dyYW0tMjE3NQAAAA8AAAARcmVtYWluaW5nX2JhbGFuY2UAAAAAAAAKAAAAEAAAAAAAAAAAAAAAewAAAA8AAAAHdmVyc2lvbgAAAAADAAAAAg==",
+    "expected": {
+      "program_id": "program-2175",
+      "amount": {
+        "$bigint": "1267650600228229401496703205499"
+      },
+      "remaining_balance": {
+        "$bigint": "1267650600228229401496703205499"
+      }
+    }
+  },
+  {
+    "name": "PayoutEvent",
+    "source": "contracts/program-escrow/src/types.rs",
+    "fields": [
+      {
+        "name": "version",
+        "type": "u32"
+      },
+      {
+        "name": "program_id",
+        "type": "String"
+      },
+      {
+        "name": "recipient",
+        "type": "Address"
+      },
+      {
+        "name": "amount",
+        "type": "i128"
+      },
+      {
+        "name": "remaining_balance",
+        "type": "i128"
+      },
+      {
+        "name": "correlation_id",
+        "type": "Option<CorrelationId>"
+      }
+    ],
+    "version": 2,
+    "topic": [
+      "AAAADwAAAAZQYXlvdXQAAA=="
+    ],
+    "value": "AAAAEQAAAAEAAAAGAAAADwAAAAZhbW91bnQAAAAAAAoAAAAQAAAAAAAAAAAAAAB7AAAADwAAAA5jb3JyZWxhdGlvbl9pZAAAAAAADQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAA8AAAAKcHJvZ3JhbV9pZAAAAAAADgAAAAxwcm9ncmFtLTIxNzUAAAAPAAAACXJlY2lwaWVudAAAAAAAABIAAAAAAAAAAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAADwAAABFyZW1haW5pbmdfYmFsYW5jZQAAAAAAAAoAAAAQAAAAAAAAAAAAAAB7AAAADwAAAAd2ZXJzaW9uAAAAAAMAAAAC",
+    "expected": {
+      "program_id": "program-2175",
+      "recipient": "GAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQDZ7H",
+      "amount": {
+        "$bigint": "1267650600228229401496703205499"
+      },
+      "remaining_balance": {
+        "$bigint": "1267650600228229401496703205499"
+      },
+      "correlation_id": {
+        "$bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+      }
+    }
+  },
+  {
+    "name": "BatchPayoutEvent",
+    "source": "contracts/program-escrow/src/types.rs",
+    "fields": [
+      {
+        "name": "version",
+        "type": "u32"
+      },
+      {
+        "name": "program_id",
+        "type": "String"
+      },
+      {
+        "name": "recipient_count",
+        "type": "u32"
+      },
+      {
+        "name": "total_amount",
+        "type": "i128"
+      },
+      {
+        "name": "remaining_balance",
+        "type": "i128"
+      },
+      {
+        "name": "idempotency_key",
+        "type": "Option<String>"
+      },
+      {
+        "name": "correlation_id",
+        "type": "Option<CorrelationId>"
+      }
+    ],
+    "version": 2,
+    "topic": [
+      "AAAADwAAAAhCYXRjaFBheQ=="
+    ],
+    "value": "AAAAEQAAAAEAAAAHAAAADwAAAA5jb3JyZWxhdGlvbl9pZAAAAAAADQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAA8AAAAPaWRlbXBvdGVuY3lfa2V5AAAAAA4AAAALZml4dHVyZS1rZXkAAAAADwAAAApwcm9ncmFtX2lkAAAAAAAOAAAADHByb2dyYW0tMjE3NQAAAA8AAAAPcmVjaXBpZW50X2NvdW50AAAAAAMAAAADAAAADwAAABFyZW1haW5pbmdfYmFsYW5jZQAAAAAAAAoAAAAQAAAAAAAAAAAAAAB7AAAADwAAAAx0b3RhbF9hbW91bnQAAAAKAAAAEAAAAAAAAAAAAAAAewAAAA8AAAAHdmVyc2lvbgAAAAADAAAAAg==",
+    "expected": {
+      "program_id": "program-2175",
+      "recipient_count": 3,
+      "total_amount": {
+        "$bigint": "1267650600228229401496703205499"
+      },
+      "remaining_balance": {
+        "$bigint": "1267650600228229401496703205499"
+      },
+      "idempotency_key": "fixture-key",
+      "correlation_id": {
+        "$bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+      }
+    }
+  },
+  {
+    "name": "ScheduleReleasedEvent",
+    "source": "contracts/program-escrow/src/types.rs",
+    "fields": [
+      {
+        "name": "version",
+        "type": "u32"
+      },
+      {
+        "name": "program_id",
+        "type": "String"
+      },
+      {
+        "name": "schedule_id",
+        "type": "u64"
+      },
+      {
+        "name": "recipient",
+        "type": "Address"
+      },
+      {
+        "name": "amount",
+        "type": "i128"
+      },
+      {
+        "name": "released_at",
+        "type": "u64"
+      },
+      {
+        "name": "released_by",
+        "type": "Address"
+      },
+      {
+        "name": "correlation_id",
+        "type": "Option<CorrelationId>"
+      }
+    ],
+    "version": 2,
+    "topic": [
+      "AAAADwAAAAZTY2hSZWwAAA=="
+    ],
+    "value": "AAAAEQAAAAEAAAAIAAAADwAAAAZhbW91bnQAAAAAAAoAAAAQAAAAAAAAAAAAAAB7AAAADwAAAA5jb3JyZWxhdGlvbl9pZAAAAAAADQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAA8AAAAKcHJvZ3JhbV9pZAAAAAAADgAAAAxwcm9ncmFtLTIxNzUAAAAPAAAACXJlY2lwaWVudAAAAAAAABIAAAAAAAAAAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAADwAAAAtyZWxlYXNlZF9hdAAAAAAFACAAAAAAAAEAAAAPAAAAC3JlbGVhc2VkX2J5AAAAABIAAAABAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAAAAPAAAAC3NjaGVkdWxlX2lkAAAAAAUAIAAAAAAAAQAAAA8AAAAHdmVyc2lvbgAAAAADAAAAAg==",
+    "expected": {
+      "program_id": "program-2175",
+      "schedule_id": {
+        "$bigint": "9007199254740993"
+      },
+      "recipient": "GAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQDZ7H",
+      "amount": {
+        "$bigint": "1267650600228229401496703205499"
+      },
+      "released_at": {
+        "$bigint": "9007199254740993"
+      },
+      "released_by": "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ",
+      "correlation_id": {
+        "$bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+      }
+    }
+  }
+]

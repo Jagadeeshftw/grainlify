@@ -1,3 +1,8 @@
+export { decodeBountyEscrowEvent, decodeProgramEscrowEvent } from './events';
+export type {
+  EscrowEventInput, RpcEscrowEvent, UnknownEscrowEvent, BountyEscrowEvent, ProgramEscrowEvent,
+} from './events';
+
 export {
   ContractSpec,
   PROGRAM_ESCROW_SPEC,
