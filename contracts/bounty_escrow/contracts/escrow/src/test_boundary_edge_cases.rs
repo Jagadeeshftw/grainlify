@@ -19,8 +19,6 @@ use crate::{BountyEscrowContract, BountyEscrowContractClient, Error, EscrowStatu
 use soroban_sdk::testutils::Address as _;
 use soroban_sdk::{token, Address, Env};
 
-#[cfg(any())]
-// TODO(ci): re-enable — BountyEscrowContract::set_amount_policy entrypoint does not exist (DataKey::AmountPolicy is read in lock.rs but never written)
 #[test]
 fn test_focused_amount_and_deadline_boundaries() {
     let e = Env::default();
@@ -117,8 +115,6 @@ fn test_focused_amount_and_deadline_boundaries() {
 }
 
 /// One below minimum and one above maximum must fail with explicit contract errors (not panic).
-#[cfg(any())]
-// TODO(ci): re-enable — BountyEscrowContract::set_amount_policy entrypoint does not exist (DataKey::AmountPolicy is read in lock.rs but never written)
 #[test]
 fn test_amount_policy_rejects_out_of_range() {
     let e = Env::default();
@@ -145,14 +141,14 @@ fn test_amount_policy_rejects_out_of_range() {
             .try_lock_funds(&depositor, &1u64, &(min_amount - 1), &deadline)
             .unwrap_err()
             .unwrap(),
-        Error::InvalidAmount
+        Error::AmountBelowMinimum
     );
     assert_eq!(
         client
             .try_lock_funds(&depositor, &2u64, &(max_amount + 1), &deadline)
             .unwrap_err()
             .unwrap(),
-        Error::InvalidAmount
+        Error::AmountAboveMaximum
     );
 
     assert!(client
@@ -161,8 +157,6 @@ fn test_amount_policy_rejects_out_of_range() {
 }
 
 /// `min_amount > max_amount` is a programmer error; the contract panics with a clear message.
-#[cfg(any())]
-// TODO(ci): re-enable — BountyEscrowContract::set_amount_policy entrypoint does not exist (DataKey::AmountPolicy is read in lock.rs but never written)
 #[test]
 #[should_panic(expected = "invalid policy: min_amount cannot exceed max_amount")]
 fn test_set_amount_policy_rejects_inverted_range() {

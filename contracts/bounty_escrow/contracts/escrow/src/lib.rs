@@ -1292,6 +1292,19 @@ impl BountyEscrowContract {
         crate::admin::set_batch_size_caps(env, lock_cap, release_cap)
     }
 
+    pub fn get_amount_policy(env: Env) -> Option<(i128, i128)> {
+        crate::admin::get_amount_policy(env)
+    }
+
+    pub fn set_amount_policy(
+        env: Env,
+        admin: Address,
+        min_amount: i128,
+        max_amount: i128,
+    ) -> Result<(), Error> {
+        crate::admin::set_amount_policy(env, admin, min_amount, max_amount)
+    }
+
     pub fn update_fee_config(
         env: Env,
         lock_fee_rate: Option<i128>,

@@ -674,6 +674,18 @@
         "gas_estimate": "low"
       },
       {
+        "name": "get_amount_policy",
+        "description": "Get the configured inclusive lock-amount policy (min_amount, max_amount), or None when no policy is active.",
+        "parameters": [],
+        "returns": {
+          "type": "Option<(i128, i128)>",
+          "description": "Configured (min_amount, max_amount) bounds, or None when cleared."
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "low"
+      },
+      {
         "name": "get_high_value_config",
         "description": "Get the current high-value release timelock configuration, or None if not set.",
         "parameters": [],
@@ -1573,6 +1585,31 @@
         "gas_estimate": "low"
       },
       {
+        "name": "set_amount_policy",
+        "description": "Configure the inclusive lock-amount policy [min_amount, max_amount]. Passing (0, 0) clears the policy. Panics when min_amount > max_amount. Emits AmountPolicyUpdated.",
+        "parameters": [
+          {
+            "name": "admin",
+            "type": "Address",
+            "description": "Admin address (must match the stored admin and authorize the call)"
+          },
+          {
+            "name": "min_amount",
+            "type": "i128",
+            "description": "Inclusive minimum lock amount; 0 together with max_amount 0 clears the policy"
+          },
+          {
+            "name": "max_amount",
+            "type": "i128",
+            "description": "Inclusive maximum lock amount"
+          }
+        ],
+        "returns": { "type": "()", "description": "Empty on success" },
+        "authorization": "admin",
+        "pausable": false,
+        "gas_estimate": "low"
+      },
+      {
         "name": "set_high_value_config",
         "description": "Configure the high-value release timelock. Releases at or above threshold are queued for duration seconds before execution. Emits HighValueConfigUpdated.",
         "parameters": [
@@ -1786,6 +1823,12 @@
         "type": "instance",
         "description": "Pause configuration",
         "data_structure": "PauseFlags"
+      },
+      {
+        "name": "AmountPolicy",
+        "type": "instance",
+        "description": "Optional inclusive lock-amount policy (min_amount, max_amount) configured by set_amount_policy",
+        "data_structure": "Option<(i128, i128)>"
       },
       {
         "name": "Capability",

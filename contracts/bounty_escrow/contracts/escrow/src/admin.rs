@@ -659,6 +659,75 @@ pub fn set_batch_size_caps(env: Env, lock_cap: u32, release_cap: u32) -> Result<
     Ok(())
 }
 
+/// Admin: configure the per-contract inclusive lock-amount policy.
+///
+/// The policy is stored as `(min_amount, max_amount)` in instance storage and
+/// enforced by `lock_funds` and `dry_run_lock`: amounts below `min_amount`
+/// return [`Error::AmountBelowMinimum`] and amounts above `max_amount` return
+/// [`Error::AmountAboveMaximum`].
+///
+/// Passing `min_amount == 0 && max_amount == 0` clears the policy so all
+/// positive amounts are accepted again.
+///
+/// # Panics
+/// Panics if `min_amount > max_amount`.
+///
+/// # Errors
+/// * `NotInitialized` — contract not yet initialised.
+/// * `Unauthorized`   — `admin` does not match the stored admin.
+///
+/// # Events
+/// Emits [`events::AmountPolicyUpdated`].
+pub fn set_amount_policy(
+    env: Env,
+    admin: Address,
+    min_amount: i128,
+    max_amount: i128,
+) -> Result<(), Error> {
+    let stored_admin: Address = env
+        .storage()
+        .instance()
+        .get(&DataKey::Admin)
+        .ok_or(Error::NotInitialized)?;
+    if admin != stored_admin {
+        return Err(Error::Unauthorized);
+    }
+    admin.require_auth();
+
+    if min_amount > max_amount {
+        panic!("invalid policy: min_amount cannot exceed max_amount");
+    }
+
+    let cleared = min_amount == 0 && max_amount == 0;
+    if cleared {
+        env.storage().instance().remove(&DataKey::AmountPolicy);
+    } else {
+        env.storage()
+            .instance()
+            .set(&DataKey::AmountPolicy, &(min_amount, max_amount));
+    }
+
+    events::emit_amount_policy_updated(
+        &env,
+        events::AmountPolicyUpdated {
+            version: EVENT_VERSION_V2,
+            admin,
+            min_amount,
+            max_amount,
+            enabled: !cleared,
+            timestamp: env.ledger().timestamp(),
+        },
+    );
+
+    Ok(())
+}
+
+/// View: returns the configured inclusive `(min_amount, max_amount)` policy,
+/// or `None` when no amount policy is active.
+pub fn get_amount_policy(env: Env) -> Option<(i128, i128)> {
+    env.storage().instance().get(&DataKey::AmountPolicy)
+}
+
 /// Returns the notification preference bitmask for a bounty.
 ///
 /// # Errors
