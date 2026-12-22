@@ -190,6 +190,8 @@ const PROGRAM_INDEX: Symbol = symbol_short!("ProgIdx");
 const AUTH_KEY_INDEX: Symbol = symbol_short!("AuthIdx");
 const FEE_CONFIG: Symbol = symbol_short!("FeeCfg");
 const FEE_COLLECTED: Symbol = symbol_short!("FeeCol");
+/// Event symbol emitted by `set_fee_waiver` (≤ 9 bytes: "FeeWaivr").
+const FEE_WAIVER_UPDATED: Symbol = symbol_short!("FeeWaivr");
 /// Storage key for the set of consumed idempotency keys (batch payout).
 const PAYOUT_IDEM_KEYS: Symbol = symbol_short!("PayIdem");
 /// Event symbol emitted when a batch_payout replay is detected.
@@ -285,6 +287,25 @@ pub struct FeeCollectedEvent {
     pub recipient: Address,
     pub timestamp: u64,
 }
+/// Event emitted by [`ProgramEscrowContract::set_fee_waiver`].
+///
+/// Topic: `("FeeWaivr",)` — matches `FEE_WAIVER_UPDATED`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeeWaiverUpdatedEvent {
+    /// Always `EVENT_VERSION_V2` (2).
+    pub version: u32,
+    /// The bitmask constant for the affected payout type
+    /// (`FEE_WAIVER_SINGLE` or `FEE_WAIVER_BATCH`).
+    pub payout_type_bit: u32,
+    /// `true` if the waiver was enabled; `false` if it was cleared.
+    pub waived: bool,
+    /// The admin address that made the change.
+    pub updated_by: Address,
+    /// Ledger timestamp at the time of the call.
+    pub timestamp: u64,
+}
+
 // ==================== MONITORING MODULE ====================
 mod monitoring {
     use soroban_sdk::{contracttype, Address, Env, String, Symbol};
@@ -730,6 +751,9 @@ pub struct ProgramData {
     /// If set, overrides the global default (3) for this program.
     /// Must be between 1 and 100 inclusive when set.
     pub circuit_breaker_threshold: Option<u32>,
+    /// Optional fee-on-transfer router configuration for this program.
+    /// When set, payouts are routed through this contract to account for FoT tokens.
+    pub fot_router: Option<FotRouter>,
 }
 
 /// Program delegate audit record used for bulk reporting and indexer views.
@@ -1838,6 +1862,8 @@ mod test_maintenance_mode;
 mod test_risk_flags;
 // #[cfg(test)] mod test_serialization_compatibility; // pre-existing breakage
 // #[cfg(test)] mod test_payout_splits; // pre-existing breakage
+#[cfg(test)]
+mod test_fee_waiver;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Read-only mode types (referenced by test_read_only_mode.rs)
@@ -3021,6 +3047,55 @@ impl ProgramEscrowContract {
             cfg.fee_enabled = e;
         }
         env.storage().instance().set(&FEE_CONFIG, &cfg);
+    }
+
+    /// Enable or disable the per-payout-type fee waiver (admin only).
+    ///
+    /// Sets or clears one bit in `FeeConfig.fee_waivers`:
+    /// - `waived = true`  → sets the bit for `payout_type` (future payouts of that type skip the fee).
+    /// - `waived = false` → clears the bit (fee resumes for that type on the next payout).
+    ///
+    /// All other fee configuration fields (`fee_enabled`, rates, fixed fees, recipient)
+    /// are preserved unchanged.
+    ///
+    /// # Arguments
+    /// * `payout_type` — `PayoutType::Single` targets `FEE_WAIVER_SINGLE`;
+    ///                   any `PayoutType::Batch(_)` targets `FEE_WAIVER_BATCH`.
+    /// * `waived`      — `true` to waive, `false` to restore normal fee deduction.
+    ///
+    /// # Authorization
+    /// The stored admin address must authorise this call (`admin.require_auth()`).
+    /// Any non-admin call panics and reverts atomically.
+    ///
+    /// # Emits
+    /// [`FeeWaiverUpdatedEvent`] on topic `("FeeWaivr",)`.
+    pub fn set_fee_waiver(env: Env, payout_type: PayoutType, waived: bool) {
+        let admin = Self::require_admin(&env);
+        let mut cfg = Self::get_fee_config_internal(&env);
+
+        let bit = match &payout_type {
+            PayoutType::Single => FEE_WAIVER_SINGLE,
+            PayoutType::Batch(_) => FEE_WAIVER_BATCH,
+        };
+
+        if waived {
+            cfg.fee_waivers |= bit;
+        } else {
+            cfg.fee_waivers &= !bit;
+        }
+
+        env.storage().instance().set(&FEE_CONFIG, &cfg);
+
+        env.events().publish(
+            (FEE_WAIVER_UPDATED,),
+            FeeWaiverUpdatedEvent {
+                version: EVENT_VERSION_V2,
+                payout_type_bit: bit,
+                waived,
+                updated_by: admin,
+                timestamp: env.ledger().timestamp(),
+            },
+        );
     }
 
     /// Check if a program exists (legacy single-program check).
@@ -5840,8 +5915,8 @@ impl ProgramEscrowContract {
             error_recovery::record_success(&env);
             threshold_monitor::record_operation_success(&env);
             threshold_monitor::record_outflow(&env, pay_fee + transfer_amount);
-            updated_history.push_back(PayoutRecord {
-                recipient,
+            let record = PayoutRecord {
+                recipient: recipient.clone(),
                 amount: transfer_amount,
                 timestamp,
             };

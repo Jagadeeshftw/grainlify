@@ -83,6 +83,8 @@ impl FeeWaiverTestEnv {
                 archived: false,
                 archived_at: None,
                 status: ProgramStatus::Active,
+                circuit_breaker_threshold: None,
+                fot_router: None,
             };
             env.storage().instance().set(&PROGRAM_DATA, &program_data);
         });
@@ -160,7 +162,7 @@ fn test_batch_waiver_delivers_full_amounts() {
 
     let recipients = soroban_sdk::vec![&t.env, r1.clone(), r2.clone()];
     let amounts = soroban_sdk::vec![&t.env, 2_000i128, 3_000i128];
-    t.client().batch_payout(&recipients, &amounts, &None);
+    t.client().batch_payout(&recipients, &amounts);
 
     assert_eq!(t.token_balance(&r1), 2_000, "r1: full amount, no fee");
     assert_eq!(t.token_balance(&r2), 3_000, "r2: full amount, no fee");
@@ -182,7 +184,7 @@ fn test_single_waiver_does_not_affect_batch() {
     // Batch payout: 1_000 gross → fee = 100 → net = 900.
     let recipients = soroban_sdk::vec![&t.env, r1.clone()];
     let amounts = soroban_sdk::vec![&t.env, 1_000i128];
-    t.client().batch_payout(&recipients, &amounts, &None);
+    t.client().batch_payout(&recipients, &amounts);
 
     assert_eq!(t.token_balance(&r1), 900, "batch: fee still charged");
     assert_eq!(t.token_balance(&t.fee_recipient), 100, "batch: fee recipient receives fee");
@@ -266,6 +268,8 @@ fn test_set_fee_waiver_requires_admin() {
             archived: false,
             archived_at: None,
             status: ProgramStatus::Active,
+            circuit_breaker_threshold: None,
+            fot_router: None,
         };
         env.storage().instance().set(&PROGRAM_DATA, &program_data);
     });
@@ -329,7 +333,7 @@ fn test_both_types_waived_simultaneously() {
 
     let recipients = soroban_sdk::vec![&t.env, r_batch.clone()];
     let amounts = soroban_sdk::vec![&t.env, 2_000i128];
-    t.client().batch_payout(&recipients, &amounts, &None);
+    t.client().batch_payout(&recipients, &amounts);
 
     assert_eq!(t.token_balance(&r_single), 1_000, "single: no fee");
     assert_eq!(t.token_balance(&r_batch), 2_000, "batch: no fee");
@@ -382,4 +386,35 @@ fn test_fee_waiver_event_is_emitted() {
         }
     }
     assert!(found, "FeeWaiverUpdatedEvent must be emitted");
+}
+
+/// **11. `update_fee_config` preserves `fee_waivers` (idempotency).**
+///
+/// Calling `update_fee_config` after `set_fee_waiver` must not silently
+/// clear the waiver bitmask.  The waivers survive a full round-trip
+/// through every optional field in `update_fee_config`.
+#[test]
+fn test_program_fees_idempotency() {
+    let t = FeeWaiverTestEnv::new(0);
+
+    // Set both waiver bits.
+    t.client().set_fee_waiver(&PayoutType::Single, &true);
+    t.client().set_fee_waiver(&PayoutType::Batch(0), &true);
+    assert_eq!(
+        t.client().get_fee_config().fee_waivers,
+        FEE_WAIVER_SINGLE | FEE_WAIVER_BATCH,
+        "both bits set before update_fee_config"
+    );
+
+    // Call update_fee_config — all fields are Some to exercise the full code path.
+    t.enable_payout_fee(500); // changes payout_fee_rate + fee_enabled + fee_recipient
+
+    // Waivers must survive the update.
+    let cfg = t.client().get_fee_config();
+    assert_eq!(
+        cfg.fee_waivers,
+        FEE_WAIVER_SINGLE | FEE_WAIVER_BATCH,
+        "fee_waivers must be preserved after update_fee_config"
+    );
+    assert_eq!(cfg.payout_fee_rate, 500, "payout_fee_rate was updated");
 }
