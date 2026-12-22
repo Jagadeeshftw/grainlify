@@ -99,6 +99,90 @@
   "entrypoints": {
     "public": [
       {
+        "name": "issue_claim_ticket",
+        "description": "Issue a single-use, expiring claim ticket that reserves part of an escrow for a beneficiary",
+        "parameters": [
+          {
+            "name": "issuer",
+            "type": "Address",
+            "description": "Admin or escrow depositor issuing the ticket"
+          },
+          {
+            "name": "bounty_id",
+            "type": "u64",
+            "description": "Bounty to reserve funds from"
+          },
+          {
+            "name": "beneficiary",
+            "type": "Address",
+            "description": "Address entitled to redeem the ticket"
+          },
+          {
+            "name": "amount",
+            "type": "i128",
+            "description": "Payout amount; must not exceed the unreserved remaining amount"
+          },
+          {
+            "name": "expires_at",
+            "type": "u64",
+            "description": "Ledger timestamp at which the ticket stops being redeemable"
+          }
+        ],
+        "returns": {
+          "type": "u64",
+          "description": "Newly assigned monotonic ticket id"
+        },
+        "authorization": "signer",
+        "pausable": true,
+        "gas_estimate": "medium"
+      },
+      {
+        "name": "claim_with_ticket",
+        "description": "Redeem a claim ticket; marks it used and debits the escrow before transferring the payout",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "type": "u64",
+            "description": "Ticket to redeem"
+          },
+          {
+            "name": "claimer",
+            "type": "Address",
+            "description": "Must be the ticket beneficiary"
+          }
+        ],
+        "returns": {
+          "type": "()",
+          "description": "Empty on success"
+        },
+        "authorization": "signer",
+        "pausable": true,
+        "gas_estimate": "medium"
+      },
+      {
+        "name": "revoke_claim_ticket",
+        "description": "Revoke an outstanding (possibly expired) claim ticket and release its reservation",
+        "parameters": [
+          {
+            "name": "caller",
+            "type": "Address",
+            "description": "Admin or escrow depositor"
+          },
+          {
+            "name": "ticket_id",
+            "type": "u64",
+            "description": "Ticket to revoke"
+          }
+        ],
+        "returns": {
+          "type": "()",
+          "description": "Empty on success"
+        },
+        "authorization": "signer",
+        "pausable": false,
+        "gas_estimate": "low"
+      },
+      {
         "name": "lock_funds",
         "description": "Lock funds into escrow for a bounty",
         "parameters": [
@@ -371,6 +455,70 @@
       }
     ],
     "view": [
+      {
+        "name": "get_claim_ticket",
+        "description": "Get a claim ticket by id",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "type": "u64",
+            "description": "Ticket id"
+          }
+        ],
+        "returns": {
+          "type": "ClaimTicket",
+          "description": "Stored ticket"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "low"
+      },
+      {
+        "name": "get_beneficiary_tickets",
+        "description": "Page through ticket ids issued to a beneficiary (limit capped at 100)",
+        "parameters": [
+          {
+            "name": "beneficiary",
+            "type": "Address",
+            "description": "Beneficiary"
+          },
+          {
+            "name": "offset",
+            "type": "u32",
+            "description": "Start index"
+          },
+          {
+            "name": "limit",
+            "type": "u32",
+            "description": "Page size"
+          }
+        ],
+        "returns": {
+          "type": "Vec<u64>",
+          "description": "Ticket ids in issue order"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "low"
+      },
+      {
+        "name": "get_ticket_reserved_amount",
+        "description": "Amount of an escrow reserved by outstanding claim tickets",
+        "parameters": [
+          {
+            "name": "bounty_id",
+            "type": "u64",
+            "description": "Bounty id"
+          }
+        ],
+        "returns": {
+          "type": "i128",
+          "description": "Reserved amount"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "low"
+      },
       {
         "name": "get_filter_mode",
         "description": "Get current participant filter mode",
@@ -744,6 +892,175 @@
         "authorization": "any",
         "pausable": false,
         "gas_estimate": "low"
+      },
+      {
+        "name": "get_escrow_count",
+        "description": "Return total number of escrows ever created (never decrements). O(1) read from EscrowIndex length.",
+        "parameters": [],
+        "returns": {
+          "type": "u32",
+          "description": "Total escrow count"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "low",
+        "consumers": ["test_analytics_monitoring", "test_query_filters", "escrow-view-facade (off-chain dashboards)"]
+      },
+      {
+        "name": "get_aggregate_stats",
+        "description": "Return aggregate locked/released/refunded totals and counts across all escrows. O(n) scan over EscrowIndex.",
+        "parameters": [],
+        "returns": {
+          "type": "AggregateStats",
+          "description": "Aggregate stats struct with total_locked, total_released, total_refunded, count_locked, count_released, count_refunded"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "medium",
+        "consumers": ["test_analytics_monitoring", "escrow-view-facade"]
+      },
+      {
+        "name": "query_escrows_by_status",
+        "description": "Return paginated escrows filtered by status. Each element is an EscrowWithId. O(n) scan over EscrowIndex.",
+        "parameters": [
+          { "name": "status", "type": "EscrowStatus", "description": "Status to filter on" },
+          { "name": "offset", "type": "u32", "description": "Number of matching records to skip (pagination)" },
+          { "name": "limit", "type": "u32", "description": "Maximum records to return" }
+        ],
+        "returns": {
+          "type": "Vec<EscrowWithId>",
+          "description": "Paginated list of escrows matching the given status"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "medium",
+        "consumers": ["test_analytics_monitoring", "test_query_filters", "escrow-view-facade"]
+      },
+      {
+        "name": "query_escrows_by_depositor",
+        "description": "Return paginated escrows created by a specific depositor. Uses DepositorIndex (O(k)) with linear-scan fallback for pre-index deployments (O(n)).",
+        "parameters": [
+          { "name": "depositor", "type": "Address", "description": "Depositor address to filter on" },
+          { "name": "offset", "type": "u32", "description": "Pagination offset" },
+          { "name": "limit", "type": "u32", "description": "Maximum records to return" }
+        ],
+        "returns": {
+          "type": "Vec<EscrowWithId>",
+          "description": "Paginated list of escrows for the given depositor"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "medium",
+        "consumers": ["test_analytics_monitoring", "test_query_filters"]
+      },
+      {
+        "name": "get_escrow_ids_by_status",
+        "description": "Return paginated bounty IDs filtered by status (ID-only, lighter than query_escrows_by_status). O(n) scan over EscrowIndex.",
+        "parameters": [
+          { "name": "status", "type": "EscrowStatus", "description": "Status to filter on" },
+          { "name": "offset", "type": "u32", "description": "Pagination offset" },
+          { "name": "limit", "type": "u32", "description": "Maximum IDs to return" }
+        ],
+        "returns": {
+          "type": "Vec<u64>",
+          "description": "Paginated list of bounty IDs with the given status"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "medium",
+        "consumers": ["test_analytics_monitoring", "test_query_filters"]
+      },
+      {
+        "name": "query_escrows_by_amount",
+        "description": "Return paginated escrows whose locked amount falls in [min_amount, max_amount] (inclusive). O(n) scan over EscrowIndex. Returns Vec<EscrowWithId> since issue #1882.",
+        "parameters": [
+          { "name": "min_amount", "type": "i128", "description": "Inclusive lower bound on escrow amount" },
+          { "name": "max_amount", "type": "i128", "description": "Inclusive upper bound on escrow amount" },
+          { "name": "offset", "type": "u32", "description": "Pagination offset" },
+          { "name": "limit", "type": "u32", "description": "Maximum records to return" }
+        ],
+        "returns": {
+          "type": "Vec<EscrowWithId>",
+          "description": "Paginated list of escrows within the amount range"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "medium",
+        "consumers": ["test_analytics_monitoring", "test_query_filters"]
+      },
+      {
+        "name": "query_escrows_by_deadline",
+        "description": "Return paginated escrows whose deadline falls in [min_deadline, max_deadline] (inclusive). O(n) scan over EscrowIndex. Returns Vec<EscrowWithId> since issue #1882.",
+        "parameters": [
+          { "name": "min_deadline", "type": "u64", "description": "Inclusive lower bound on escrow deadline (unix timestamp)" },
+          { "name": "max_deadline", "type": "u64", "description": "Inclusive upper bound on escrow deadline (unix timestamp)" },
+          { "name": "offset", "type": "u32", "description": "Pagination offset" },
+          { "name": "limit", "type": "u32", "description": "Maximum records to return" }
+        ],
+        "returns": {
+          "type": "Vec<EscrowWithId>",
+          "description": "Paginated list of escrows within the deadline range"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "medium",
+        "consumers": ["test_analytics_monitoring", "test_query_filters"]
+      },
+      {
+        "name": "get_refund_eligibility",
+        "description": "Return refund eligibility state for a bounty: can_refund flag, deadline_passed flag, remaining amount, and any pending RefundApproval. O(1) escrow lookup.",
+        "parameters": [
+          { "name": "bounty_id", "type": "u64", "description": "Bounty identifier" }
+        ],
+        "returns": {
+          "type": "(bool, bool, i128, Option<RefundApproval>)",
+          "description": "Tuple: (can_refund, deadline_passed, remaining_amount, approval)"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "low",
+        "consumers": ["test_analytics_monitoring", "off-chain indexers"]
+      },
+      {
+        "name": "get_refund_history",
+        "description": "Return all refund records for a bounty in chronological order. O(k) where k is the number of refund entries.",
+        "parameters": [
+          { "name": "bounty_id", "type": "u64", "description": "Bounty identifier" }
+        ],
+        "returns": {
+          "type": "Vec<RefundRecord>",
+          "description": "List of refund records for the bounty"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "low",
+        "consumers": ["test_analytics_monitoring", "off-chain indexers"]
+      },
+      {
+        "name": "get_balance",
+        "description": "Return current token balance held by the escrow contract. O(1) token balance query.",
+        "parameters": [],
+        "returns": {
+          "type": "i128",
+          "description": "Current token balance of the contract"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "low",
+        "consumers": ["test_analytics_monitoring", "escrow-view-facade"]
+      },
+      {
+        "name": "get_state_snapshot",
+        "description": "Return a point-in-time metrics snapshot (total_operations, timestamp). O(1) storage read.",
+        "parameters": [],
+        "returns": {
+          "type": "StateSnapshot",
+          "description": "Current state snapshot with operation count and timestamp"
+        },
+        "authorization": "any",
+        "pausable": false,
+        "gas_estimate": "low",
+        "consumers": ["test_analytics_monitoring", "ops dashboards"]
       }
     ],
     "admin": [
@@ -1410,6 +1727,24 @@
       }
     ],
     "storage_keys": [
+      {
+        "name": "ClaimTicketCounter",
+        "type": "instance",
+        "description": "Monotonic claim-ticket id counter",
+        "data_structure": "u64"
+      },
+      {
+        "name": "TicketReserved(u64)",
+        "type": "persistent",
+        "description": "Escrow amount reserved by outstanding claim tickets",
+        "data_structure": "i128"
+      },
+      {
+        "name": "OutstandingTickets",
+        "type": "instance",
+        "description": "Number of outstanding (unredeemed, unrevoked) claim tickets; lets payout paths skip the per-bounty reservation lookup when zero",
+        "data_structure": "u32"
+      },
       {
         "name": "Admin",
         "type": "instance",

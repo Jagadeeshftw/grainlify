@@ -1,66 +1,62 @@
-name: "Benchmark Gate — batch_payout gas regression"
+name: "Benchmark Gate — bounty-escrow CI gas / resource thresholds"
 
 on:
-  pull_request:
-    paths:
-      - "contracts/program-escrow/**"
-      - "contracts/benchmarks/**"
-  push:
-    branches:
-      - master
-      - develop
-
-env:
-  CARGO_TERM_COLOR: always
-
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * *' # Nightly scheduled run defaults to strict
 jobs:
-  benchmark-gate:
-    name: "batch_payout gas regression gate"
+  gate:
+    name: bounty-escrow gas CI thresholds (strict / warn / collect)
     runs-on: ubuntu-latest
-
     env:
-      RUST_LOG: "warn"
-
+      RUST_BACKTRACE: "1"
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Rust
+      - name: Provision stable rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none, wasm32-unknown-unknown
 
-      - name: Cache cargo
+      - name: Cargo cache
         uses: actions/cache@v4
         with:
           path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            contracts/program-escrow/target/
-          key: ${{ runner.os }}-program-escrow-cargo-${{ hashFiles('contracts/program-escrow/**/Cargo.lock', 'contracts/program-escrow/**/Cargo.toml') }}
+            ~/.cargo/registry
+            ~/.cargo/git
+            contracts/bounty_escrow/contracts/escrow/target
+          key: ${{ runner.os }}-cargo-bounty-escrow-gate-${{ hashFiles('contracts/bounty_escrow/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-program-escrow-cargo-
+            ${{ runner.os }}-cargo-bounty-escrow-gate-
 
-      - name: "CI gate: batch_payout(50) CPU instruction threshold"
-        working-directory: contracts/program-escrow
-        run: cargo test -p program-escrow ci_benchmark_gate_batch_payout_50 -- --nocapture
-
-      - name: "Gas profiling: all batch sizes (informational)"
-        working-directory: contracts/program-escrow
-        continue-on-error: false
-        run: cargo test -p program-escrow test_gas_profile_ -- --nocapture
-
-      - name: Benchmark summary
+      - name: Set GAS_MODE env var (defaults to strict on PRs, pushes, and schedules)
         run: |
-          echo "──────────────────────────────────────────────────────────────────"
-          echo "  Benchmark gate complete."
-          echo "  Review [BENCH] and [GAS-PROFILE] lines above for CPU instruction"
-          echo "  counts and trend data."
-          echo ""
-          echo "  CI threshold (50 recipients): 12,000,000 CPU instructions"
-          echo "  Threshold constant: CPU_INSNS_THRESHOLD_50"
-          echo "  Location: contracts/program-escrow/src/test_batch_operations.rs"
-          echo ""
-          echo "  Full documentation:"
-          echo "  docs/gas-optimization/batch-payout-benchmarks.md"
-          echo "──────────────────────────────────────────────────────────────────"
+          MODE="${{ github.event.inputs.gas_mode || 'strict' }}"
+          echo "ESCROW_GAS_MODE=$MODE" >> $GITHUB_ENV
+          echo "Using ESCROW_GAS_MODE=$MODE"
+
+      - name: cargo test gas_ci (strict gate against recorded baseline)
+        working-directory: contracts/bounty_escrow/contracts/escrow
+        run: >
+          cargo test
+          --features testutils
+          gas_ci
+          --
+          --nocapture
+          --test-threads=1
+
+      - name: Upload gas benchmark report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gas-benchmark-report
+          path: |
+            contracts/bounty_escrow/contracts/escrow/gas_benchmark_report.md
+            contracts/bounty_escrow/contracts/escrow/gas_baseline.json
+
+      - name: Publish gas report to Step Summary
+        if: always()
+        run: |
+          if [ -f contracts/bounty_escrow/contracts/escrow/gas_benchmark_report.md ]; then
+            cat contracts/bounty_escrow/contracts/escrow/gas_benchmark_report.md >> $GITHUB_STEP_SUMMARY
+          fi

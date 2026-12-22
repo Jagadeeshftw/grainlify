@@ -35,6 +35,9 @@ pub const ALREADY_VOTED: u32 = 111;
 pub const PROPOSAL_NOT_APPROVED: u32 = 112;
 pub const EXECUTION_DELAY_NOT_MET: u32 = 113;
 pub const PROPOSAL_EXPIRED: u32 = 114;
+pub const NOT_SECURITY_COUNCIL: u32 = 115;
+pub const CANNOT_VETO: u32 = 116;
+pub const SECURITY_COUNCIL_NOT_SET: u32 = 117;
 
 // 200-299: Escrow Errors
 pub const BOUNTY_EXISTS: u32 = 201;
@@ -65,6 +68,7 @@ pub const USE_INFO_V2_FOR_ANON: u32 = 225;
 pub const INVALID_LABEL: u32 = 226;
 pub const TOO_MANY_LABELS: u32 = 227;
 pub const LABEL_NOT_ALLOWED: u32 = 228;
+pub const TICKET_INVALID: u32 = 229;
 
 // 300-399: Identity / KYC Errors
 pub const INVALID_SIGNATURE: u32 = 301;

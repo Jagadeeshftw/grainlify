@@ -1,16 +1,14 @@
 // Minimal explicit bindings for ProgramEscrow
 
-use soroban_sdk::{contractclient, contracttype, Address, Env, Error, String, Vec};
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProgramDelegateInfo {
-    pub program_id: String,
-    pub delegate: Option<Address>,
-    pub permissions: u32,
-}
+pub use ::program_escrow::{PayoutRecord, ProgramDelegateInfo};
+use soroban_sdk::{contractclient, Address, Env, String, Vec};
 
 #[contractclient(name = "Client")]
 pub trait ProgramEscrowContract {
     fn query_all_delegates(env: Env, program_id: String) -> Vec<ProgramDelegateInfo>;
+    fn query_recipient_history(
+        env: Env,
+        program_id: String,
+        recipient: Address,
+    ) -> Vec<PayoutRecord>;
 }

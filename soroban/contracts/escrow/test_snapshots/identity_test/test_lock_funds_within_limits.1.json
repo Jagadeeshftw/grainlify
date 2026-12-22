@@ -83,7 +83,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
                 },
                 {
-                  "bytes": "18a8a1b3eb7ae452a88194f486c12aec6be9441c2cc60aa76a1d36fe19835c09"
+                  "bytes": "442ae881a1fcfca3739159c3bc87fa208230d24da78c281f208b7bdd3143adff"
                 },
                 {
                   "bool": true
@@ -253,7 +253,7 @@
                 },
                 "durability": "persistent",
                 "val": {
-                  "bytes": "18a8a1b3eb7ae452a88194f486c12aec6be9441c2cc60aa76a1d36fe19835c09"
+                  "bytes": "442ae881a1fcfca3739159c3bc87fa208230d24da78c281f208b7bdd3143adff"
                 }
               }
             },

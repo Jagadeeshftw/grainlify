@@ -30,26 +30,26 @@
 //! ```
 
 use soroban_sdk::{
-    contract, contractimpl, contracttype, symbol_short, Address, Env, String, Symbol, Vec,
+    contracttype, symbol_short, vec, Address, Env, Error, IntoVal, String, Symbol, Val,
 };
 
 /// Hook event types
 #[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum HookEventType {
-    DisputeOpened = 0,    // Dispute initiated on a bounty
-    LargeRelease = 1,     // Single or batch release exceeds threshold
-    Refund = 2,           // Funds refunded to depositor
-    DisputeResolved = 3,  // Dispute resolved (approved/denied)
+    DisputeOpened = 0,   // Dispute initiated on a bounty
+    LargeRelease = 1,    // Single or batch release exceeds threshold
+    Refund = 2,          // Funds refunded to depositor
+    DisputeResolved = 3, // Dispute resolved (approved/denied)
 }
 
 /// Refund reason enumeration
 #[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum RefundReason {
-    Expired = 0,     // Claim deadline passed
-    Cancelled = 1,   // Cancelled by authorized user
-    Disputed = 2,    // Dispute outcome resulted in refund
+    Expired = 0,       // Claim deadline passed
+    Cancelled = 1,     // Cancelled by authorized user
+    Disputed = 2,      // Dispute outcome resulted in refund
     ErrorRecovery = 3, // Error recovery mechanism
 }
 
@@ -71,8 +71,8 @@ pub struct DisputeOpenedHook {
     pub bounty_id: u64,
     pub disputer: Address,
     pub amount: i128,
-    pub reason: String,       // Dispute reason
-    pub deadline: u64,        // Dispute resolution deadline
+    pub reason: String, // Dispute reason
+    pub deadline: u64,  // Dispute resolution deadline
     pub timestamp: u64,
 }
 
@@ -84,8 +84,8 @@ pub struct LargeReleaseHook {
     pub bounty_id: u64,
     pub recipient: Address,
     pub amount: i128,
-    pub release_count: u32,   // Number of recipients in batch
-    pub threshold: i128,      // Threshold that triggered hook
+    pub release_count: u32, // Number of recipients in batch
+    pub threshold: i128,    // Threshold that triggered hook
     pub timestamp: u64,
 }
 
@@ -107,7 +107,7 @@ pub struct RefundHook {
 pub struct DisputeResolvedHook {
     pub version: u32,
     pub bounty_id: u64,
-    pub outcome: String,      // Approved, Denied, Partial
+    pub outcome: String, // Approved, Denied, Partial
     pub amount_released: i128,
     pub amount_refunded: i128,
     pub timestamp: u64,
@@ -115,10 +115,10 @@ pub struct DisputeResolvedHook {
 
 /// Hook call event (emitted regardless of hook success/failure)
 #[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum HookCallStatus {
     Success = 0,
-    Error = 1,
+    Failed = 1,
     Panic = 2,
 }
 
@@ -145,9 +145,7 @@ pub const HOOK_EVENT_VERSION: u32 = 1;
 
 /// Get configured hook address
 pub fn get_hook_address(env: &Env) -> Option<Address> {
-    env.storage()
-        .instance()
-        .get(&HookDataKey::HookAddress)
+    env.storage().instance().get(&HookDataKey::HookAddress)
 }
 
 /// Set hook address (for internal use by contracts)
@@ -157,10 +155,8 @@ pub fn set_hook_address_internal(env: &Env, hook_address: Option<Address>) {
             env.storage()
                 .instance()
                 .set(&HookDataKey::HookAddress, &addr);
-            env.events().publish(
-                (symbol_short!("hook_cfg"),),
-                (symbol_short!("set"), addr),
-            );
+            env.events()
+                .publish((symbol_short!("hook_cfg"),), (symbol_short!("set"), addr));
         }
         None => {
             env.storage().instance().remove(&HookDataKey::HookAddress);
@@ -232,7 +228,13 @@ pub fn call_dispute_opened_hook(
     );
 
     // Attempt hook call (best-effort)
-    _execute_hook_call(env, &hook_addr, HookEventType::DisputeOpened, bounty_id, amount);
+    _execute_hook_call(
+        env,
+        &hook_addr,
+        HookEventType::DisputeOpened,
+        bounty_id,
+        amount,
+    );
 }
 
 /// Call large release hook (best-effort)
@@ -277,7 +279,13 @@ pub fn call_large_release_hook(
         event.clone(),
     );
 
-    _execute_hook_call(env, &hook_addr, HookEventType::LargeRelease, bounty_id, amount);
+    _execute_hook_call(
+        env,
+        &hook_addr,
+        HookEventType::LargeRelease,
+        bounty_id,
+        amount,
+    );
 }
 
 /// Call refund hook (best-effort)
@@ -339,8 +347,13 @@ pub fn call_dispute_resolved_hook(
         event.clone(),
     );
 
-    _execute_hook_call(env, &hook_addr, HookEventType::DisputeResolved, bounty_id, 
-                       amount_released + amount_refunded);
+    _execute_hook_call(
+        env,
+        &hook_addr,
+        HookEventType::DisputeResolved,
+        bounty_id,
+        amount_released + amount_refunded,
+    );
 }
 
 /// Internal helper - execute hook call with error handling
@@ -358,20 +371,38 @@ fn _execute_hook_call(
         timestamp: env.ledger().timestamp(),
     };
 
-    // Attempt to call the hook contract
-    // In Soroban, we use invoke_contract to call other contracts
-    let result: Result<(), String> = env
-        .invoke_contract(
-            hook_addr,
-            &Symbol::new(env, "handle_hook"),
-            (&call,).into_iter().collect(),
-        )
-        .unwrap_or_else(|_| Err("Invocation failed".to_string()));
+    // Attempt to call the hook contract using try_invoke_contract so that
+    // hook errors or panics/traps never revert the caller's transaction.
+    let result = env.try_invoke_contract::<Val, Error>(
+        hook_addr,
+        &Symbol::new(env, "handle_hook"),
+        vec![env, call.into_val(env)],
+    );
 
     // Emit hook call result for auditing
     let (status, error_msg) = match result {
-        Ok(()) => (HookCallStatus::Success, None),
-        Err(e) => (HookCallStatus::Error, Some(e)),
+        Ok(Ok(_)) => (HookCallStatus::Success, None),
+        Ok(Err(_)) => (
+            HookCallStatus::Failed,
+            Some(String::from_str(env, "Hook return conversion failed")),
+        ),
+        Err(Ok(err)) => {
+            if err.is_type(soroban_sdk::xdr::ScErrorType::Contract) {
+                (
+                    HookCallStatus::Failed,
+                    Some(String::from_str(env, "Hook returned error")),
+                )
+            } else {
+                (
+                    HookCallStatus::Panic,
+                    Some(String::from_str(env, "Hook invocation panicked or aborted")),
+                )
+            }
+        }
+        Err(Err(_)) => (
+            HookCallStatus::Panic,
+            Some(String::from_str(env, "Hook invocation panicked or aborted")),
+        ),
     };
 
     let call_event = HookCallEvent {
@@ -390,37 +421,50 @@ fn _execute_hook_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soroban_sdk::{contract, contractimpl, testutils::Address as _};
+
+    #[contract]
+    struct DummyContract;
+
+    #[contractimpl]
+    impl DummyContract {}
 
     #[test]
     fn test_hook_address_storage() {
         let env = Env::default();
-        let addr = Address::random(&env);
+        let contract_id = env.register_contract(None, DummyContract);
+        let addr = Address::generate(&env);
 
-        // Initially none
-        assert_eq!(get_hook_address(&env), None);
+        env.as_contract(&contract_id, || {
+            // Initially none
+            assert_eq!(get_hook_address(&env), None);
 
-        // Set
-        set_hook_address_internal(&env, Some(addr.clone()));
-        assert_eq!(get_hook_address(&env), Some(addr.clone()));
+            // Set
+            set_hook_address_internal(&env, Some(addr.clone()));
+            assert_eq!(get_hook_address(&env), Some(addr.clone()));
 
-        // Remove
-        set_hook_address_internal(&env, None);
-        assert_eq!(get_hook_address(&env), None);
+            // Remove
+            set_hook_address_internal(&env, None);
+            assert_eq!(get_hook_address(&env), None);
+        });
     }
 
     #[test]
     fn test_threshold_storage() {
         let env = Env::default();
+        let contract_id = env.register_contract(None, DummyContract);
 
-        // Initially none
-        assert_eq!(get_large_release_threshold(&env), None);
+        env.as_contract(&contract_id, || {
+            // Initially none
+            assert_eq!(get_large_release_threshold(&env), None);
 
-        // Set
-        set_large_release_threshold_internal(&env, Some(1_000_000));
-        assert_eq!(get_large_release_threshold(&env), Some(1_000_000));
+            // Set
+            set_large_release_threshold_internal(&env, Some(1_000_000));
+            assert_eq!(get_large_release_threshold(&env), Some(1_000_000));
 
-        // Remove
-        set_large_release_threshold_internal(&env, None);
-        assert_eq!(get_large_release_threshold(&env), None);
+            // Remove
+            set_large_release_threshold_internal(&env, None);
+            assert_eq!(get_large_release_threshold(&env), None);
+        });
     }
 }

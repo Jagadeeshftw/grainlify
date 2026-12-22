@@ -9,8 +9,8 @@ use soroban_sdk::{
 
 use crate::{
     BuildInfoEvent, GovernanceConfig, GrainlifyContract, GrainlifyContractClient,
-    MigrationCommittedEvent, MigrationEvent, ReadOnlyModeEvent, UpgradeEvent,
-    VotingScheme, EVENT_SCHEMA_VERSION,
+    MigrationCommittedEvent, MigrationEvent, ReadOnlyModeEvent, UpgradeEvent, VotingScheme,
+    EVENT_SCHEMA_VERSION,
 };
 
 // ---------------------------------------------------------------------------
@@ -23,7 +23,7 @@ fn default_env() -> Env {
     env
 }
 
-fn register(env: &Env) -> GrainlifyContractClient {
+fn register(env: &Env) -> GrainlifyContractClient<'_> {
     let id = env.register_contract(None, GrainlifyContract);
     GrainlifyContractClient::new(env, &id)
 }
@@ -81,7 +81,9 @@ fn compatible_version_returns_false_for_zero() {
 
 #[test]
 fn compatible_version_returns_false_for_future() {
-    assert!(!crate::is_compatible_event_version(EVENT_SCHEMA_VERSION + 1));
+    assert!(!crate::is_compatible_event_version(
+        EVENT_SCHEMA_VERSION + 1
+    ));
 }
 
 #[test]
@@ -102,7 +104,10 @@ fn build_info_event_has_event_version_field() {
     client.init_admin(&admin);
 
     let payloads = find_events_by_topic(&env, "init", "build");
-    assert!(!payloads.is_empty(), "Expected at least one init/build event");
+    assert!(
+        !payloads.is_empty(),
+        "Expected at least one init/build event"
+    );
 
     let ev = BuildInfoEvent::try_from_val(&env, &payloads[0])
         .expect("Failed to deserialize BuildInfoEvent");
@@ -179,7 +184,7 @@ fn read_only_mode_event_has_event_version_field() {
         .all()
         .iter()
         .filter(|e| {
-            e.1.len() >= 1
+            !e.1.is_empty()
                 && Symbol::try_from_val(&env, &e.1.get(0).unwrap())
                     == Ok(Symbol::new(&env, "ROModeChg"))
         })
@@ -209,7 +214,7 @@ fn read_only_mode_disable_event_has_event_version() {
         .all()
         .iter()
         .filter(|e| {
-            e.1.len() >= 1
+            !e.1.is_empty()
                 && Symbol::try_from_val(&env, &e.1.get(0).unwrap())
                     == Ok(Symbol::new(&env, "ROModeChg"))
         })
@@ -238,6 +243,7 @@ fn upgrade_event_struct_has_event_version_field() {
         previous_version: 1,
         timestamp: 0,
         event_version: EVENT_SCHEMA_VERSION,
+        correlation_id: None,
     };
     assert_eq!(ev.event_version, EVENT_SCHEMA_VERSION);
 }
@@ -251,6 +257,7 @@ fn read_only_mode_event_struct_has_event_version_field() {
         admin,
         timestamp: 0,
         event_version: EVENT_SCHEMA_VERSION,
+        correlation_id: None,
     };
     assert_eq!(ev.event_version, EVENT_SCHEMA_VERSION);
 }
@@ -282,6 +289,7 @@ fn migration_event_struct_has_event_version_field() {
         success: true,
         error_message: None,
         event_version: EVENT_SCHEMA_VERSION,
+        correlation_id: None,
     };
     assert_eq!(ev.event_version, EVENT_SCHEMA_VERSION);
 }
@@ -313,6 +321,7 @@ fn version_mismatch_detected_for_stale_version() {
         admin,
         timestamp: 1_000,
         event_version: 0, // stale — pre-versioning
+        correlation_id: None,
     };
     assert!(!crate::is_compatible_event_version(ev.event_version));
 }
@@ -326,6 +335,7 @@ fn version_mismatch_detected_for_future_version() {
         previous_version: 2,
         timestamp: 5_000,
         event_version: EVENT_SCHEMA_VERSION + 99, // from a future contract version
+        correlation_id: None,
     };
     assert!(!crate::is_compatible_event_version(ev.event_version));
 }
@@ -340,6 +350,7 @@ fn current_version_events_are_always_compatible() {
         previous_version: 1,
         timestamp: 0,
         event_version: EVENT_SCHEMA_VERSION,
+        correlation_id: None,
     };
     assert!(crate::is_compatible_event_version(upgrade_ev.event_version));
 
@@ -348,6 +359,7 @@ fn current_version_events_are_always_compatible() {
         admin: Address::generate(&env),
         timestamp: 0,
         event_version: EVENT_SCHEMA_VERSION,
+        correlation_id: None,
     };
     assert!(crate::is_compatible_event_version(ro_ev.event_version));
 
@@ -370,6 +382,7 @@ fn current_version_events_are_always_compatible() {
         success: true,
         error_message: None,
         event_version: EVENT_SCHEMA_VERSION,
+        correlation_id: None,
     };
     assert!(crate::is_compatible_event_version(mig_ev.event_version));
 

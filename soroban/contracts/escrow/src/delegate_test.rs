@@ -78,7 +78,8 @@ fn test_delegate_with_release_permission_can_release_escrow() {
 fn test_metadata_only_delegate_cannot_refund_escrow() {
     let env = Env::default();
     let amount = 10_000i128;
-    let (client, _contract_id, _admin, depositor, _contributor, _token_client) = setup(&env, amount);
+    let (client, _contract_id, _admin, depositor, _contributor, _token_client) =
+        setup(&env, amount);
 
     let bounty_id = 2u64;
     let deadline = env.ledger().timestamp() + 10;
@@ -91,11 +92,7 @@ fn test_metadata_only_delegate_cannot_refund_escrow() {
         &delegate,
         &DELEGATE_PERMISSION_UPDATE_META,
     );
-    client.update_metadata(
-        &delegate,
-        &bounty_id,
-        &String::from_str(&env, "ops-only"),
-    );
+    client.update_metadata(&delegate, &bounty_id, &String::from_str(&env, "ops-only"));
 
     let escrow = client.get_escrow(&bounty_id);
     assert_eq!(escrow.metadata, Some(String::from_str(&env, "ops-only")));

@@ -1,230 +1,190 @@
 #!/usr/bin/env node
-
-// Contract Manifest Validation Script (Node.js version for cross-platform compatibility)
-// This script validates all contract manifests against the schema
-
-const { execSync } = require('child_process');
+const Ajv = require('ajv/dist/2020');
+const addFormats = require('ajv-formats');
 const fs = require('fs');
 const path = require('path');
-const Ajv2020 = require('ajv/dist/2020').default;
 
-// Colors for output
+const scriptDir = __dirname;
+const contractsDir = path.dirname(scriptDir);
+const projectRoot = path.join(contractsDir, '..');
+const schemaPath = path.join(contractsDir, 'contract-manifest-schema.json');
+
 const colors = {
   red: '\x1b[0;31m',
   green: '\x1b[0;32m',
   yellow: '\x1b[1;33m',
   blue: '\x1b[0;34m',
-  nc: '\x1b[0m' // No Color
+  nc: '\x1b[0m',
 };
 
 function log(color, message) {
   console.log(`${colors[color]}${message}${colors.nc}`);
 }
 
-// Script directory
-const scriptDir = __dirname;
-const contractsDir = path.dirname(scriptDir);
-
-log('blue', '🔍 Contract Manifest Validation');
-log('blue', '==================================');
-
-// Check if ajv-cli is installed
-try {
-  execSync('ajv --version', { stdio: 'pipe' });
-} catch (e) {
-  // Try with npx as fallback
-  try {
-    execSync('npx ajv --version', { stdio: 'pipe' });
-    process.env.AJV_CMD = 'npx ajv';
-  } catch (err) {
-    log('red', '❌ ajv-cli is not installed');
-    log('nc', 'Please install it with: npm install -g ajv-cli');
-    process.exit(1);
-  }
+function formatError(error) {
+  const location = error.instancePath || '/';
+  const rule = error.keyword === 'required'
+    ? `required property '${error.params.missingProperty}'`
+    : error.keyword;
+  const expected = error.keyword === 'enum'
+    ? `Allowed values: ${error.params.allowedValues.join(', ')}`
+    : '';
+  return `${location}: ${rule}${expected ? ` - ${expected}` : ''}`;
 }
 
-const ajvCmd = process.env.AJV_CMD || 'ajv';
+function loadValidator() {
+  const schema = JSON.parse(fs.readFileSync(schemaPath, 'utf8'));
+  const ajv = new Ajv({ allErrors: true, strict: false });
+  addFormats(ajv);
+  return ajv.compile(schema);
+}
 
-// Find all manifest files
 function findManifests(dir) {
-  let results = [];
-  const list = fs.readdirSync(dir);
-  
-  list.forEach(file => {
-    file = path.join(dir, file);
-    const stat = fs.statSync(file);
-    if (stat && stat.isDirectory() && !file.includes('node_modules')) {
-      results = results.concat(findManifests(file));
-    } else if (file.endsWith('-manifest.json')) {
-      results.push(file);
+  const results = [];
+  if (!fs.existsSync(dir)) return results;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const entryPath = path.join(dir, entry.name);
+    if (entry.isDirectory() && !['node_modules', 'target', 'target-final', 'target-fresh', 'target-gov', 'target-t2', '.git', '.github', 'deployments'].includes(entry.name)) {
+      results.push(...findManifests(entryPath));
+    } else if (entry.isFile() && entry.name.endsWith('-manifest.json') && entry.name !== 'storage-layout-manifest.json') {
+      results.push(entryPath);
     }
-  });
-  
+  }
   return results;
 }
 
-const manifests = findManifests(contractsDir);
-
-if (manifests.length === 0) {
-  log('yellow', '⚠️  No manifest files found');
-  process.exit(0);
-}
-
-let validCount = 0;
-let totalCount = 0;
-
-// Valid authorization values
-const validAuthValues = ['admin', 'signer', 'any', 'capability', 'multisig'];
-
-// Validate each manifest
-manifests.forEach(manifest => {
-  totalCount++;
-  const manifestName = path.basename(manifest, '.json');
-  
-  console.log('');
-  log('blue', `📄 Validating ${manifestName}...`);
-  
-  // Validate against schema
-  try {
-    execSync(`${ajvCmd} validate -s "${path.join(contractsDir, 'contract-manifest-schema.json')}" -d "${manifest}" --verbose`, { 
-      stdio: 'ignore' 
-    });
-    log('green', '✅ Schema validation passed');
-    validCount++;
-  } catch (e) {
-    log('red', '❌ Schema validation failed');
-    try {
-      execSync(`${ajvCmd} validate -s "${path.join(contractsDir, 'contract-manifest-schema.json')}" -d "${manifest}" --verbose`);
-    } catch (err) {
-      // Error output already shown
-    }
-    return; // Continue to next manifest
-  }
-  
-  // Read manifest for further validation
-  const manifestData = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-  
-  // Check required fields
-  log('blue', '🔍 Checking required fields...');
-  const requiredFields = ['contract_name', 'contract_purpose', 'version', 'entrypoints', 'configuration', 'behaviors'];
-  
-  let allFieldsPresent = true;
-  requiredFields.forEach(field => {
-    if (manifestData.hasOwnProperty(field)) {
-      log('green', `  ✅ ${field}`);
-    } else {
-      log('red', `  ❌ Missing ${field}`);
-      allFieldsPresent = false;
-    }
-  });
-  
-  if (!allFieldsPresent) return;
-  
-  // Check entrypoints structure
-  log('blue', '🔍 Checking entrypoints structure...');
-  
-  if (manifestData.entrypoints && manifestData.entrypoints.public) {
-    log('green', '  ✅ entrypoints.public');
-  } else {
-    log('red', '  ❌ Missing entrypoints.public');
-  }
-  
-  if (manifestData.entrypoints && manifestData.entrypoints.view) {
-    log('green', '  ✅ entrypoints.view');
-  } else {
-    log('red', '  ❌ Missing entrypoints.view');
-  }
-  
-  // Check behaviors structure
-  log('blue', '🔍 Checking behaviors structure...');
-  // Initialize AJV
-  const ajv = new Ajv2020({
-    allErrors: true,
-    strict: false,
-    validateFormats: false,
-  });
-  
-  if (manifestData.behaviors && manifestData.behaviors.security_features) {
-    log('green', '  ✅ behaviors.security_features');
-  } else {
-    log('red', '  ❌ Missing behaviors.security_features');
-  }
-  
-  if (manifestData.behaviors && manifestData.behaviors.access_control) {
-    log('green', '  ✅ behaviors.access_control');
-  } else {
-    log('red', '  ❌ Missing behaviors.access_control');
-  }
-  
-  // Validate version format
-  log('blue', '🔍 Checking version format...');
-  
-  const currentVersion = manifestData.version.current;
-  const schemaVersion = manifestData.version.schema;
-  
-  const versionRegex = /^[0-9]+\.[0-9]+\.[0-9]+$/;
-  
-  if (versionRegex.test(currentVersion)) {
-    log('green', `  ✅ Current version format: ${currentVersion}`);
-  } else {
-    log('red', `  ❌ Invalid current version format: ${currentVersion}`);
-  }
-  
-  if (versionRegex.test(schemaVersion)) {
-    log('green', `  ✅ Schema version format: ${schemaVersion}`);
-  } else {
-    log('red', `  ❌ Invalid schema version format: ${schemaVersion}`);
-  }
-  
-  // Validate authorization values
-  log('blue', '🔍 Checking authorization values...');
-  
-  function findAuthValues(obj, authValues = new Set()) {
-    if (obj && typeof obj === 'object') {
-      if (obj.authorization) {
-        authValues.add(obj.authorization);
+function findDeployableCrates(dir) {
+  const crates = [];
+  if (!fs.existsSync(dir)) return crates;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const entryPath = path.join(dir, entry.name);
+    if (entry.isDirectory() && !['node_modules', 'target', 'target-final', 'target-fresh', 'target-gov', 'target-t2', '.git', '.github', 'deployments'].includes(entry.name)) {
+      crates.push(...findDeployableCrates(entryPath));
+    } else if (entry.isFile() && entry.name === 'Cargo.toml') {
+      const content = fs.readFileSync(entryPath, 'utf8');
+      const hasCdylib = content.includes('crate-type') && content.includes('"cdylib"');
+      const isSorobanContract = entryPath.replace(/\\/g, '/').includes('soroban/contracts/');
+      if (hasCdylib || isSorobanContract) {
+        crates.push(dir);
       }
-      Object.values(obj).forEach(value => findAuthValues(value, authValues));
     }
-    return authValues;
   }
-  
-  const authValues = findAuthValues(manifestData);
-  let invalidAuthFound = false;
-  
-  authValues.forEach(auth => {
-    if (!validAuthValues.includes(auth)) {
-      log('red', `  ❌ Invalid authorization value: ${auth}`);
-      invalidAuthFound = true;
-    }
-  });
-  
-  if (!invalidAuthFound) {
-    log('green', '  ✅ All authorization values are valid');
-  }
-  
-  // Display contract info
-  log('blue', '📋 Contract Information:');
-  log('green', `  Name: ${manifestData.contract_name}`);
-  log('green', `  Purpose: ${manifestData.contract_purpose}`);
-  log('green', `  Version: ${currentVersion}`);
-  log('green', `  Schema: ${schemaVersion}`);
-});
-
-// Summary
-console.log('');
-log('blue', '📊 Validation Summary');
-log('blue', '==================================');
-log('blue', `Total manifests: ${totalCount}`);
-log('green', `Valid manifests: ${validCount}`);
-log('red', `Invalid manifests: ${totalCount - validCount}`);
-
-if (validCount === totalCount) {
-  console.log('');
-  log('green', '🎉 All manifests are valid!');
-  process.exit(0);
-} else {
-  console.log('');
-  log('red', '❌ Some manifests have validation errors');
-  process.exit(1);
+  return crates;
 }
+
+function getCrateName(cargoTomlPath) {
+  const content = fs.readFileSync(cargoTomlPath, 'utf8');
+  const match = content.match(/name\s*=\s*"([^"]+)"/);
+  return match ? match[1] : null;
+}
+
+function parseJsonFile(filePath) {
+  const buffer = fs.readFileSync(filePath);
+  const encoding = buffer[0] === 0xff && buffer[1] === 0xfe ? 'utf16le' : 'utf8';
+  const content = buffer.toString(encoding).replace(/^\uFEFF/, '');
+  return JSON.parse(content);
+}
+
+function validateManifest(manifestPath, validate) {
+  let data;
+  try {
+    data = parseJsonFile(manifestPath);
+  } catch (error) {
+    return { valid: false, errors: [`JSON parse error: ${error.message}`] };
+  }
+
+  if (validate(data)) {
+    return { valid: true, errors: [] };
+  }
+
+  return {
+    valid: false,
+    errors: (validate.errors || []).map(formatError),
+  };
+}
+
+function run() {
+  const manifestPaths = findManifests(projectRoot);
+  let validCount = 0;
+
+  if (manifestPaths.length === 0) {
+    log('yellow', 'No manifest files found');
+    return 0;
+  }
+
+  let validate;
+  try {
+    validate = loadValidator();
+  } catch (error) {
+    log('red', `Failed to load manifest schema: ${error.message}`);
+    return 1;
+  }
+
+  log('blue', 'Contract Manifest Validation');
+  log('blue', '=============================');
+
+  for (const manifestPath of manifestPaths) {
+    const result = validateManifest(manifestPath, validate);
+    const displayPath = path.relative(process.cwd(), manifestPath);
+    console.log('');
+    log('blue', `Validating ${displayPath}...`);
+    if (result.valid) {
+      log('green', 'Schema validation passed');
+      validCount += 1;
+    } else {
+      log('red', 'Schema validation failed');
+      for (const error of result.errors) {
+        log('red', `  ${error}`);
+      }
+    }
+  }
+
+  const invalidCount = manifestPaths.length - validCount;
+
+  // Ensure every deployable crate has a manifest.
+  const deployableDirs = findDeployableCrates(projectRoot);
+  let missing = 0;
+  for (const dir of deployableDirs) {
+    const crateName = getCrateName(path.join(dir, 'Cargo.toml'));
+    if (!crateName) continue;
+    const manifestCrateNames = [crateName, crateName.replace(/^soroban-/, '')]
+      .map(name => name.replace(/_/g, '-'));
+    const hasManifest = manifestPaths.some(m => {
+        const basename = path.basename(m);
+        return manifestCrateNames.some(name => basename.includes(name));
+    });
+    if (!hasManifest) {
+      log('red', `Deployable crate '${crateName}' at ${dir} is missing a manifest.`);
+      missing++;
+    }
+  }
+
+  console.log('');
+  log('blue', `Total manifests: ${manifestPaths.length}`);
+  log('green', `Valid manifests: ${validCount}`);
+  if (invalidCount > 0) {
+    log('red', `Invalid manifests: ${invalidCount}`);
+    return 1;
+  }
+
+  if (missing > 0) {
+    log('red', `Missing manifests for ${missing} deployable crate(s).`);
+    return 1;
+  }
+
+  log('green', 'All manifests are valid and present for all deployable crates.');
+  return 0;
+}
+
+if (require.main === module) {
+  process.exitCode = run();
+}
+
+module.exports = {
+  findManifests,
+  formatError,
+  loadValidator,
+  run,
+  validateManifest,
+};
+

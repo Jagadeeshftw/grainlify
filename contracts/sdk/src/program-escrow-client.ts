@@ -1,23 +1,23 @@
 import {
+  BASE_FEE,
   Contract,
+  Keypair,
   SorobanRpc,
   TransactionBuilder,
-  Networks,
-  Account,
-  Keypair,
-  Operation,
+  scValToNative,
+  xdr,
 } from "@stellar/stellar-sdk";
 import {
-  NetworkError,
-  ValidationError,
-  parseContractError,
-  ContractError,
-} from "./errors";
+  ContractSpec,
+  PROGRAM_ESCROW_SPEC,
+  SEP41_TOKEN_SPEC,
+} from "./contract-spec";
+import { NetworkError, ValidationError } from "./errors";
+import { BaseClientConfig, BaseContractClient } from "./base-client";
 
-export interface ProgramEscrowConfig {
-  contractId: string;
-  rpcUrl: string;
-  networkPassphrase: string;
+export interface ProgramEscrowConfig extends BaseClientConfig {
+  /** Optional custom contract spec. Defaults to `PROGRAM_ESCROW_SPEC`. */
+  spec?: ContractSpec;
 }
 
 export interface ProgramData {
@@ -109,26 +109,91 @@ export async function fetchAllPages<T>(
 }
 
 /**
- * Client for interacting with the ProgramEscrow Soroban contract
+ * Client for interacting with the ProgramEscrow Soroban contract.
+ *
+ * Arguments are encoded from the contract spec (`PROGRAM_ESCROW_SPEC` by
+ * default), and read-only entrypoints are derived from the same spec.
  */
-export class ProgramEscrowClient {
-  private contract: Contract;
-  private server: SorobanRpc.Server;
-  private config: ProgramEscrowConfig;
+export class ProgramEscrowClient extends BaseContractClient {
+  private spec: ContractSpec;
 
   constructor(config: ProgramEscrowConfig) {
-    this.config = config;
+    super(config);
+    this.spec = config.spec ?? PROGRAM_ESCROW_SPEC;
+  }
+
+  protected get contractErrorScope(): string {
+    return "program_escrow";
+  }
+
+  protected isReadOnlyMethod(method: string): boolean {
+    return this.spec.isReadOnly(method);
+  }
+
+  /**
+   * Returns the `ContractSpec` used by this client for argument encoding
+   * and read-only method detection.
+   */
+  getSpec(): ContractSpec {
+    return this.spec;
+  }
+
+  /**
+   * Generic spec-driven contract invocation.
+   *
+   * Encodes `namedArgs` using the contract spec. Read-only entrypoints
+   * (as declared in the spec) are simulated and their decoded return value
+   * is returned without submitting a transaction. State-changing entrypoints
+   * are simulated, assembled, signed with `sourceKeypair` (or
+   * `config.sourceKeypair`), submitted, and polled until finalized.
+   *
+   * Throws `ValidationError` listing allowed names if `method` is unknown
+   * or if `namedArgs` contains unknown or missing required argument names.
+   */
+  async invoke<T = any>(
+    method: string,
+    namedArgs: Record<string, unknown> = {},
+    sourceKeypair?: Keypair,
+  ): Promise<T> {
     try {
-      this.contract = new Contract(config.contractId);
+      const result = await this.invokeContract(
+        method,
+        namedArgs,
+        sourceKeypair,
+      );
+      return result as T;
     } catch (error) {
-      // Allow invalid contract IDs for testing purposes
-      this.contract = null as any;
+      throw this.handleError(error);
     }
+  }
+
+  /**
+   * Generic spec-driven simulation (read-only dry run).
+   *
+   * Encodes `namedArgs` using the contract spec and simulates the call
+   * without signing or submitting a transaction, even for state-changing
+   * entrypoints.
+   *
+   * Throws `ValidationError` listing allowed names if `method` is unknown
+   * or if `namedArgs` contains unknown or missing required argument names.
+   */
+  async simulate<T = any>(
+    method: string,
+    namedArgs: Record<string, unknown> = {},
+    sourceKeypair?: Keypair,
+  ): Promise<T> {
     try {
-      this.server = new SorobanRpc.Server(config.rpcUrl, { allowHttp: true });
+      const result = await this.invokeContract(
+        method,
+        namedArgs,
+        sourceKeypair,
+        this.contract,
+        this.spec,
+        true,
+      );
+      return result as T;
     } catch (error) {
-      // Allow server initialization to fail for testing
-      this.server = null as any;
+      throw this.handleError(error);
     }
   }
 
@@ -140,18 +205,26 @@ export class ProgramEscrowClient {
     authorizedPayoutKey: string,
     tokenAddress: string,
     sourceKeypair: Keypair,
+    initialLiquidity: bigint = 0n,
   ): Promise<ProgramData> {
     if (!programId || programId.trim().length === 0) {
       throw new ValidationError("Program ID cannot be empty", "programId");
     }
 
     this.validateAddress(authorizedPayoutKey, "authorizedPayoutKey");
-    this.validateAddress(tokenAddress, "tokenAddress");
+    this.validateContractAddress(tokenAddress, "tokenAddress");
 
     try {
       const result = await this.invokeContract(
         "init_program",
-        [programId, authorizedPayoutKey, tokenAddress],
+        {
+          program_id: programId,
+          authorized_payout_key: authorizedPayoutKey,
+          token_address: tokenAddress,
+          creator: sourceKeypair.publicKey(),
+          initial_liquidity: initialLiquidity > 0n ? initialLiquidity : null,
+          reference_hash: null,
+        },
         sourceKeypair,
       );
       return this.parseProgramData(result);
@@ -174,10 +247,52 @@ export class ProgramEscrowClient {
     try {
       const result = await this.invokeContract(
         "lock_program_funds",
-        [amount],
+        { amount },
         sourceKeypair,
       );
       return this.parseProgramData(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /** Publish a newly initialized program so payouts and releases are enabled. */
+  async publishProgram(
+    programId: string,
+    caller: string,
+    sourceKeypair: Keypair,
+  ): Promise<ProgramData> {
+    this.validateAddress(caller, "caller");
+    try {
+      const result = await this.invokeContract(
+        "publish_program",
+        { program_id: programId, caller },
+        sourceKeypair,
+      );
+      return this.parseProgramData(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /** Transfer tokens to the escrow before calling lockProgramFunds. */
+  async fundContract(amount: bigint, sourceKeypair: Keypair): Promise<void> {
+    if (amount <= 0n) {
+      throw new ValidationError("Amount must be greater than zero", "amount");
+    }
+    const program = await this.getProgramInfo();
+    try {
+      await this.invokeContract(
+        "transfer",
+        {
+          from: sourceKeypair.publicKey(),
+          to: this.config.contractId,
+          amount,
+        },
+        sourceKeypair,
+        new Contract(program.token_address),
+        SEP41_TOKEN_SPEC,
+      );
     } catch (error) {
       throw this.handleError(error);
     }
@@ -221,7 +336,7 @@ export class ProgramEscrowClient {
     try {
       const result = await this.invokeContract(
         "batch_payout",
-        [recipients, amounts],
+        { recipients, amounts },
         sourceKeypair,
       );
       return this.parseProgramData(result);
@@ -247,7 +362,7 @@ export class ProgramEscrowClient {
     try {
       const result = await this.invokeContract(
         "single_payout",
-        [recipient, amount],
+        { recipient, amount },
         sourceKeypair,
       );
       return this.parseProgramData(result);
@@ -261,7 +376,7 @@ export class ProgramEscrowClient {
    */
   async getProgramInfo(): Promise<ProgramData> {
     try {
-      const result = await this.invokeContract("get_program_info", []);
+      const result = await this.invokeContract("get_program_info", {});
       return this.parseProgramData(result);
     } catch (error) {
       throw this.handleError(error);
@@ -273,7 +388,14 @@ export class ProgramEscrowClient {
    */
   async getRemainingBalance(): Promise<bigint> {
     try {
-      const result = await this.invokeContract("get_remaining_balance", []);
+      const result = await this.invokeContract("get_remaining_balance", {});
+      if (
+        typeof result !== "string" &&
+        typeof result !== "number" &&
+        typeof result !== "bigint"
+      ) {
+        throw new Error("Soroban simulation returned an invalid balance");
+      }
       return BigInt(result);
     } catch (error) {
       throw this.handleError(error);
@@ -298,7 +420,11 @@ export class ProgramEscrowClient {
     try {
       const result = await this.invokeContract(
         "create_program_release_schedule",
-        [recipient, amount, releaseTimestamp],
+        {
+          recipient,
+          amount,
+          release_timestamp: releaseTimestamp,
+        },
         sourceKeypair,
       );
       return this.parseReleaseSchedule(result);
@@ -314,7 +440,7 @@ export class ProgramEscrowClient {
     try {
       const result = await this.invokeContract(
         "trigger_program_releases",
-        [],
+        { epoch_id: null },
         sourceKeypair,
       );
       return Number(result);
@@ -367,38 +493,104 @@ export class ProgramEscrowClient {
     }
   }
 
-  private validateAddress(address: string, fieldName: string): void {
-    if (!address || address.trim().length === 0) {
-      throw new ValidationError(`${fieldName} cannot be empty`, fieldName);
-    }
-    // Basic Stellar address validation (starts with G and is 56 chars)
-    if (!address.match(/^G[A-Z0-9]{55}$/)) {
-      throw new ValidationError(
-        `${fieldName} is not a valid Stellar address`,
-        fieldName,
-      );
-    }
-  }
-
-  private async invokeContract(
+  /** Encode positional arguments through the contract spec. */
+  protected encodeArguments(
     method: string,
     args: any[],
+    _signer: Keypair,
+  ): xdr.ScVal[] {
+    return this.spec.encodeArgs(
+      method,
+      this.positionalToNamedArgs(method, args, this.spec),
+    );
+  }
+
+  /**
+   * Spec-driven invoke/simulate pipeline. Accepts named arguments (or
+   * positional ones, mapped through the spec), simulates, and either returns
+   * the simulated value (read-only or `forceSimulate`) or signs, submits and
+   * polls the transaction.
+   */
+  protected async invokeContract(
+    method: string,
+    args: Record<string, unknown> | unknown[],
     sourceKeypair?: Keypair,
+    contract: Contract = this.contract,
+    spec: ContractSpec = this.spec,
+    forceSimulate: boolean = false,
   ): Promise<any> {
     try {
-      // This is a simplified implementation
-      // In a real implementation, you would:
-      // 1. Build the transaction with proper parameters
-      // 2. Simulate the transaction
-      // 3. Sign and submit if sourceKeypair is provided
-      // 4. Parse and return the result
+      const namedArgs = Array.isArray(args)
+        ? this.positionalToNamedArgs(method, args, spec)
+        : args;
 
-      // For now, this throws to simulate contract behavior
-      throw new Error(
-        "Contract invocation not implemented - this is a mock for testing",
+      // Validate and encode arguments via the contract spec before touching RPC.
+      const encodedArgs = spec.encodeArgs(method, namedArgs);
+
+      const signer = sourceKeypair ?? this.config.sourceKeypair;
+      if (!signer) {
+        throw new ValidationError(
+          "A sourceKeypair is required to simulate a Soroban invocation",
+          "sourceKeypair",
+        );
+      }
+
+      const account = await this.server.getAccount(signer.publicKey());
+      const transaction = new TransactionBuilder(account, {
+        fee: BASE_FEE,
+        networkPassphrase: this.config.networkPassphrase,
+      })
+        .addOperation(contract.call(method, ...encodedArgs))
+        .setTimeout(30)
+        .build();
+
+      const simulation = await this.server.simulateTransaction(transaction);
+      if (SorobanRpc.Api.isSimulationError(simulation)) {
+        throw new Error(
+          `Soroban simulation failed for ${method}: ${simulation.error}`,
+        );
+      }
+
+      if (forceSimulate || spec.isReadOnly(method)) {
+        if (!simulation.result) {
+          throw new Error(`Soroban simulation returned no result for ${method}`);
+        }
+        return scValToNative(simulation.result.retval);
+      }
+
+      const prepared = SorobanRpc.assembleTransaction(
+        transaction,
+        simulation,
+      ).build();
+      prepared.sign(signer);
+      const submitted = await this.server.sendTransaction(prepared);
+      if (submitted.status === "ERROR") {
+        const code = transactionResultCode(submitted.errorResult);
+        throw new Error(
+          `Soroban submission failed for ${method}${code ? ` (${code})` : ""}`,
+        );
+      }
+
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline) {
+        const result = await this.server.getTransaction(submitted.hash);
+        if (result.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
+          return result.returnValue
+            ? scValToNative(result.returnValue)
+            : undefined;
+        }
+        if (result.status === SorobanRpc.Api.GetTransactionStatus.FAILED) {
+          const code = transactionResultCode(result.resultXdr);
+          throw new Error(
+            `Soroban transaction failed for ${method}${code ? ` (${code})` : ""}`,
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      throw new NetworkError(
+        `Timed out waiting for Soroban transaction ${method}`,
       );
     } catch (error: any) {
-      // Check for network errors
       if (error.code === "ECONNREFUSED" || error.code === "ETIMEDOUT") {
         throw new NetworkError(
           `Failed to connect to RPC server: ${this.config.rpcUrl}`,
@@ -419,47 +611,42 @@ export class ProgramEscrowClient {
     }
   }
 
-  private handleError(error: any): Error {
-    if (
-      error instanceof ValidationError ||
-      error instanceof NetworkError ||
-      error instanceof ContractError
-    ) {
-      return error;
-    }
-
-    // Check if it's a network error first (before parsing as contract error)
-    if (
-      error.code === "ECONNREFUSED" ||
-      error.code === "ETIMEDOUT" ||
-      error.code === "ENOTFOUND"
-    ) {
-      return new NetworkError(
-        `Failed to connect to RPC server: ${this.config.rpcUrl}`,
-        undefined,
-        error,
-      );
-    }
-
-    if (error.response?.status) {
-      return new NetworkError(
-        `RPC request failed with status ${error.response.status}`,
-        error.response.status,
-        error,
-      );
-    }
-
-    // Try to parse as contract error
-    return parseContractError(error);
+  private positionalToNamedArgs(
+    method: string,
+    args: unknown[],
+    spec: ContractSpec,
+  ): Record<string, unknown> {
+    const ep = spec.getMethod(method);
+    const named: Record<string, unknown> = {};
+    ep.parameters.forEach((param, idx) => {
+      if (idx < args.length) {
+        named[param.name] = args[idx];
+      }
+    });
+    return named;
   }
 
   private parseProgramData(result: any): ProgramData {
-    // Simplified parser - in real implementation would parse XDR
-    return result as ProgramData;
+    return this.toPlainObject(result) as ProgramData;
   }
 
   private parseReleaseSchedule(result: any): ProgramReleaseSchedule {
-    // Simplified parser - in real implementation would parse XDR
-    return result as ProgramReleaseSchedule;
+    return this.toPlainObject(result) as ProgramReleaseSchedule;
+  }
+}
+
+/**
+ * Extract the result code from a failed transaction so failures such as
+ * `txBadSeq` are visible in the thrown error message (the SDK examples retry
+ * on that code).
+ */
+function transactionResultCode(
+  result: xdr.TransactionResult | undefined,
+): string | undefined {
+  if (!result) return undefined;
+  try {
+    return result.result().switch().name;
+  } catch {
+    return undefined;
   }
 }

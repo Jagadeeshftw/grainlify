@@ -3,6 +3,13 @@
 //! All events emitted by [`BountyEscrowContract`] conform to **EVENT_VERSION_V2**,
 //! the canonical Grainlify event envelope.
 //!
+// Justification: Many emit functions are defined for planned features (recurring locks,
+// timelocks, admin transfers, oracle config, etc.) that are not yet wired into the
+// contract's main execution paths. Narrow per-function #[allow(dead_code)] would scatter
+// annotations across dozens of items that share the same reason; a single module-level
+// annotation keeps the rationale in one place and is trivially auditable.
+#![allow(dead_code)]
+//!
 //! ## EVENT_VERSION_V2 Contract
 //!
 //! Every event payload carries a `version: u32` field set to the
@@ -31,7 +38,8 @@
 //! * No PII, KYC data, or private keys are ever emitted.
 //! * All `symbol_short!` strings are ≤ 9 bytes — Soroban rejects longer values,
 //!   which would corrupt topic-based filtering.
-use crate::CapabilityAction;
+use crate::{ActionType, CapabilityAction};
+use grainlify_core::CorrelationId;
 use soroban_sdk::{contracttype, symbol_short, Address, BytesN, Env, Symbol};
 
 // ── Version constant ─────────────────────────────────────────────────────────
@@ -42,6 +50,11 @@ use soroban_sdk::{contracttype, symbol_short, Address, BytesN, Env, Symbol};
 /// payload schema changes in a breaking way.  Non-breaking additions that is new
 /// optional fields do not require a version bump.
 pub const EVENT_VERSION_V2: u32 = 2;
+
+// Payload shapes for every `#[contracttype]` event/enum in this file are pinned by
+// `event_payload_fixtures.rs` (checked in `test_event_payload_fixtures.rs`).
+// Regenerate after schema edits: `python3 scripts/regen_event_payload_fixtures.py`
+// Breaking field changes must bump EVENT_VERSION_V2; additive optional fields may not.
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // INITIALIZATION EVENTS
@@ -93,24 +106,15 @@ pub fn emit_bounty_initialized(env: &Env, event: BountyEscrowInitialized) {
 }
 
 pub fn emit_admin_proposed(e: &Env, old: Address, new: Address) {
-    e.events().publish(
-        (symbol_short!("adm_prop"),),
-        (old, new),
-    );
+    e.events().publish((symbol_short!("adm_prop"),), (old, new));
 }
 
 pub fn emit_admin_transferred(e: &Env, old: Address, new: Address) {
-    e.events().publish(
-        (symbol_short!("admin_tx"),),
-        (old, new),
-    );
+    e.events().publish((symbol_short!("admin_tx"),), (old, new));
 }
 
 pub fn emit_admin_transfer_cancelled_v1(e: &Env, admin: Address) {
-    e.events().publish(
-        (symbol_short!("adm_cncl2"),),
-        (admin,),
-    );
+    e.events().publish((symbol_short!("adm_cncl2"),), (admin,));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -209,6 +213,8 @@ pub struct FundsLocked {
     pub amount: i128,       //  gross amount deposited
     pub depositor: Address, // address that does the deposit
     pub deadline: u64,
+    /// Optional correlation identifier linking this event across multi-contract workflows.
+    pub correlation_id: Option<CorrelationId>,
 }
 
 /// Emit [`FundsLocked`].
@@ -246,6 +252,8 @@ pub struct FundsReleased {
     pub amount: i128,       // amount transferred to `recipient`
     pub recipient: Address, // the contributor wallet address that received the funds.
     pub timestamp: u64,
+    /// Optional correlation identifier linking this event across multi-contract workflows.
+    pub correlation_id: Option<CorrelationId>,
 }
 
 /// Emit [`FundsReleased`].
@@ -352,6 +360,8 @@ pub struct FundsRefunded {
     pub timestamp: u64,
     /// Which code path triggered this refund.
     pub trigger_type: RefundTriggerType,
+    /// Optional correlation identifier linking this event across multi-contract workflows.
+    pub correlation_id: Option<CorrelationId>,
 }
 
 /// Emit [`FundsRefunded`].
@@ -501,6 +511,8 @@ pub struct BatchFundsLocked {
     pub count: u32,         //  numbers of escrows created in this batch.
     pub total_amount: i128, // the sum of all locked amounts in this batch.
     pub timestamp: u64,
+    /// Optional correlation identifier linking this event across multi-contract workflows.
+    pub correlation_id: Option<CorrelationId>,
 }
 
 /// Emit [`BatchFundsLocked`]
@@ -593,6 +605,51 @@ pub struct FeeRoutingUpdated {
 /// Emit [`FeeRoutingUpdated`]
 pub fn emit_fee_routing_updated(env: &Env, event: FeeRoutingUpdated) {
     let topics = (symbol_short!("fee_rte"), event.bounty_id);
+    env.events().publish(topics, event.clone());
+}
+
+/// Payload for the [`emit_fee_routing_changed`] audit event.
+///
+/// Emitted alongside [`FeeRoutingUpdated`] whenever a per-bounty fee routing
+/// change is accepted — on both the pre-lock `set_fee_routing` path and the
+/// audited post-lock `set_fee_routing_with_reason` path. It captures the
+/// previous and new destinations, the admin that made the change, whether the
+/// post-lock override path was used, and the mandatory reason supplied on
+/// that path, so indexers can reconstruct the full routing history without
+/// inspecting storage.
+///
+/// ### Topics
+/// | Index | Value |
+/// |-------|-------|
+/// | 0 | `"fee_rchg"` |
+/// | 1 | `bounty_id: u64` |
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeeRoutingChanged {
+    pub version: u32,
+    /// Bounty this routing change applies to.
+    pub bounty_id: u64,
+    /// Treasury recipient before this change (`None` on first configuration).
+    pub old_treasury_recipient: Option<Address>,
+    /// Partner recipient before this change, if any.
+    pub old_partner_recipient: Option<Address>,
+    /// Treasury recipient after this change.
+    pub new_treasury_recipient: Address,
+    /// Partner recipient after this change, if any.
+    pub new_partner_recipient: Option<Address>,
+    /// Admin that performed the change.
+    pub changed_by: Address,
+    /// `true` when the change used the post-lock `set_fee_routing_with_reason` path.
+    pub post_lock_override: bool,
+    /// Mandatory reason on the post-lock path; `None` on the pre-lock path.
+    pub reason: Option<soroban_sdk::String>,
+    /// Ledger timestamp.
+    pub timestamp: u64,
+}
+
+/// Emit [`FeeRoutingChanged`]
+pub fn emit_fee_routing_changed(env: &Env, event: FeeRoutingChanged) {
+    let topics = (symbol_short!("fee_rchg"), event.bounty_id);
     env.events().publish(topics, event.clone());
 }
 
@@ -1020,10 +1077,7 @@ pub struct ParticipantListSchemaVersionSet {
 }
 
 /// Emit [`ParticipantListSchemaVersionSet`].
-pub fn emit_participant_list_schema_version_set(
-    env: &Env,
-    event: ParticipantListSchemaVersionSet,
-) {
+pub fn emit_participant_list_schema_version_set(env: &Env, event: ParticipantListSchemaVersionSet) {
     let topics = (symbol_short!("pf_schema"),);
     env.events().publish(topics, event);
 }
@@ -1182,11 +1236,40 @@ pub struct TicketClaimed {
     pub claimer: Address,
     /// Address that redeemed the ticket.
     pub claimed_at: u64,
+    /// Amount paid out to the claimer.
+    pub amount: i128,
 }
 
 /// Emit [`TicketClaimed`]
 pub fn emit_ticket_claimed(env: &Env, event: TicketClaimed) {
     let topics = (symbol_short!("ticket_c"), event.ticket_id);
+    env.events().publish(topics, event);
+}
+
+/// Payload for the [`emit_ticket_revoked`] event.
+///
+/// Emitted when the admin or depositor revokes an outstanding claim ticket,
+/// returning its reserved amount to the escrow.
+///
+/// ### Topics
+/// | Index | Value |
+/// |-------|-------|
+/// | 0 | `"ticket_r"` |
+/// | 1 | `ticket_id: u64` |
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TicketRevoked {
+    pub ticket_id: u64,
+    pub bounty_id: u64,
+    pub beneficiary: Address,
+    pub amount: i128,
+    pub revoked_by: Address,
+    pub revoked_at: u64,
+}
+
+/// Emit [`TicketRevoked`]
+pub fn emit_ticket_revoked(env: &Env, event: TicketRevoked) {
+    let topics = (symbol_short!("ticket_r"), event.ticket_id);
     env.events().publish(topics, event);
 }
 
@@ -1436,6 +1519,35 @@ pub struct GasBudgetCapApproached {
     pub timestamp: u64,
 }
 
+/// Published by `get_gas_budget_advisory_status` when non-zero caps are
+/// configured on a production (non-testutils) build.
+///
+/// The presence of this event in the on-chain stream signals that
+/// `GasBudgetConfig` caps are **advisory-only**: they are stored and
+/// observable but not measured or enforced at runtime.
+///
+/// ### Topics
+/// | Index | Value |
+/// |-------|-------|
+/// | 0 | `"gas_adv"` |
+///
+/// ### Security note
+/// `caps_enforced_in_production` is always `false` in a production WASM build.
+/// Auditors should treat any deployment where `caps_configured = true` and
+/// `caps_enforced_in_production = false` as effectively uncapped at runtime.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct GasBudgetAdvisoryNotice {
+    /// Always `false` on the live network; `true` only under `testutils`.
+    pub caps_enforced_in_production: bool,
+    /// At least one operation has a non-zero CPU or memory cap configured.
+    pub caps_configured: bool,
+    /// The `GasBudgetConfig::enforce` flag as stored.
+    pub enforce_flag_set: bool,
+    /// Ledger timestamp when the advisory was emitted.
+    pub timestamp: u64,
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // TIMELOCK EVENTS
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1447,7 +1559,7 @@ pub struct GasBudgetCapApproached {
 /// ### Topics
 /// | Index | Value |
 /// |-------|-------|
-/// | 0 | `"tl_cfg"` (short symbol; Soroban topic limit 9 chars) |
+/// | 0 | `"tmlk_cfg"` |
 ///
 /// ### Data fields
 /// | Field | Type | Description |
@@ -1457,6 +1569,7 @@ pub struct GasBudgetCapApproached {
 /// | `is_enabled` | `bool` | Whether timelock is enabled |
 /// | `configured_by` | `Address` | Admin who configured the timelock |
 /// | `timestamp` | `u64` | Ledger time of configuration |
+/// | `correlation_id` | `Option<CorrelationId>` | Optional cross-contract correlation id |
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TimelockConfigured {
@@ -1465,11 +1578,12 @@ pub struct TimelockConfigured {
     pub is_enabled: bool,
     pub configured_by: Address,
     pub timestamp: u64,
+    pub correlation_id: Option<CorrelationId>,
 }
 
 /// Emit [`TimelockConfigured`].
 pub fn emit_timelock_configured(env: &Env, event: TimelockConfigured) {
-    let topics = (symbol_short!("tl_cfg"),);
+    let topics = (symbol_short!("tmlk_cfg"),);
     env.events().publish(topics, event);
 }
 
@@ -1480,8 +1594,7 @@ pub fn emit_timelock_configured(env: &Env, event: TimelockConfigured) {
 /// ### Topics
 /// | Index | Value |
 /// |-------|-------|
-/// | 0 | `"adm_prp"` |
-/// | 1 | `action_id: u64` |
+/// | 0 | `"act_prop"` |
 ///
 /// ### Data fields
 /// | Field | Type | Description |
@@ -1491,19 +1604,21 @@ pub fn emit_timelock_configured(env: &Env, event: TimelockConfigured) {
 /// | `execute_after` | `u64` | Timestamp when action becomes executable |
 /// | `proposed_by` | `Address` | Admin who proposed the action |
 /// | `timestamp` | `u64` | Ledger time of proposal |
+/// | `correlation_id` | `Option<CorrelationId>` | Optional cross-contract correlation id |
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdminActionProposed {
     pub version: u32,
-    pub action_type: CapabilityAction,
+    pub action_type: ActionType,
     pub execute_after: u64,
     pub proposed_by: Address,
     pub timestamp: u64,
+    pub correlation_id: Option<CorrelationId>,
 }
 
 /// Emit [`AdminActionProposed`].
 pub fn emit_admin_action_proposed(env: &Env, event: AdminActionProposed) {
-    let topics = (symbol_short!("adm_prp"),);
+    let topics = (symbol_short!("act_prop"),);
     env.events().publish(topics, event);
 }
 
@@ -1514,28 +1629,29 @@ pub fn emit_admin_action_proposed(env: &Env, event: AdminActionProposed) {
 /// ### Topics
 /// | Index | Value |
 /// |-------|-------|
-/// | 0 | `"adm_exe"` |
-/// | 1 | `action_id: u64` |
+/// | 0 | `"act_exec"` |
 ///
 /// ### Data fields
 /// | Field | Type | Description |
 /// |-------|------|-------------|
 /// | `version` | `u32` | Always [`EVENT_VERSION_V2`] |
 /// | `action_type` | `ActionType` | Type of admin action |
-/// | `executed_by` | `Address` | Address that executed the action |
+/// | `executed_by` | `Address` | Contract execution context for the permissionless call |
 /// | `executed_at` | `u64` | Ledger time of execution |
+/// | `correlation_id` | `Option<CorrelationId>` | Optional cross-contract correlation id |
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdminActionExecuted {
     pub version: u32,
-    pub action_type: CapabilityAction,
+    pub action_type: ActionType,
     pub executed_by: Address,
     pub executed_at: u64,
+    pub correlation_id: Option<CorrelationId>,
 }
 
 /// Emit [`AdminActionExecuted`].
 pub fn emit_admin_action_executed(env: &Env, event: AdminActionExecuted) {
-    let topics = (symbol_short!("adm_exe"),);
+    let topics = (symbol_short!("act_exec"),);
     env.events().publish(topics, event);
 }
 
@@ -1546,8 +1662,7 @@ pub fn emit_admin_action_executed(env: &Env, event: AdminActionExecuted) {
 /// ### Topics
 /// | Index | Value |
 /// |-------|-------|
-/// | 0 | `"adm_can"` |
-/// | 1 | `action_id: u64` |
+/// | 0 | `"act_cncl"` |
 ///
 /// ### Data fields
 /// | Field | Type | Description |
@@ -1556,18 +1671,20 @@ pub fn emit_admin_action_executed(env: &Env, event: AdminActionExecuted) {
 /// | `action_type` | `ActionType` | Type of admin action |
 /// | `cancelled_by` | `Address` | Admin who cancelled the action |
 /// | `cancelled_at` | `u64` | Ledger time of cancellation |
+/// | `correlation_id` | `Option<CorrelationId>` | Optional cross-contract correlation id |
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdminActionCancelled {
     pub version: u32,
-    pub action_type: CapabilityAction,
+    pub action_type: ActionType,
     pub cancelled_by: Address,
     pub cancelled_at: u64,
+    pub correlation_id: Option<CorrelationId>,
 }
 
 /// Emit [`AdminActionCancelled`].
 pub fn emit_admin_action_cancelled(env: &Env, event: AdminActionCancelled) {
-    let topics = (symbol_short!("adm_can"),);
+    let topics = (symbol_short!("act_cncl"),);
     env.events().publish(topics, event);
 }
 
@@ -2046,5 +2163,23 @@ pub struct ReentrancyGuardAcquired {
 
 pub fn emit_reentrancy_guard_acquired(env: &Env, event: ReentrancyGuardAcquired) {
     let topics = (symbol_short!("rg_acq"),);
+    env.events().publish(topics, event);
+}
+
+// ============================================================================
+// Released With Conversion Event
+// ============================================================================
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReleasedWithConversion {
+    pub escrow_id: u64,
+    pub src_asset: soroban_sdk::Address,
+    pub dest_asset: soroban_sdk::Address,
+    pub rate: i128,
+}
+
+pub fn emit_released_with_conversion(env: &Env, event: ReleasedWithConversion) {
+    let topics = (symbol_short!("conv"), event.escrow_id);
     env.events().publish(topics, event);
 }

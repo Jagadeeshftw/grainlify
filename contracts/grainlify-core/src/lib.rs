@@ -1,18 +1,85 @@
 #![no_std]
+//! # Grainlify Core Contract
+//!
+//! Provides secure contract upgrade management with timelocked governance proposals,
+//! version tracking, multisig authorization, config snapshots/rollback, contract
+//! registry, and liveness watchdog.
+//!
+//! ## ABI Stability
+//!
+//! The complete public interface of this contract — including stability classifications
+//! (`STABLE` / `EVOLVING` / `INTERNAL`), breaking-change rules, and all types that are
+//! duplicated in facade bindings — is documented in the cross-contract ABI stability matrix:
+//!
+//! **[`docs/abi-stability-matrix.md`](../../../../docs/abi-stability-matrix.md)**
+//!
+//! ### Synchronization risks in this crate
+//! - `ContractError` discriminants must never be renumbered; callers match on the u32 values.
+//! - `DeployedContract` / `ContractKind` are queried by `view-facade` and `escrow-view-facade`
+//!   — variant additions are additive only if all consumers handle unknown variants.
+//! - `GovernanceConfig` fields are evolving; do not assume field stability across minor versions.
+//! - Any change to an INTERNAL function that is also tested by external test crates must be
+//!   coordinated with those test crates in the same PR.
+//!
+//! ## Feature-Flag Model & Supported Combinations
+//!
+//! Complete documentation of all supported and unsupported feature combinations,
+//! plus facade dependency architecture, is maintained in:
+//!
+//! **[`contracts/grainlify-core/FEATURE_FLAGS.md`](../FEATURE_FLAGS.md)**
+//!
+#[cfg(test)]
+extern crate std;
+
+// ============================================================================
+// Feature-Flag Model Invariant & Compatibility Checks (Issue #1885)
+// ============================================================================
+
+// Test suites that exercise GrainlifyContract/GrainlifyContractClient require the `contract` feature.
+#[cfg(all(feature = "wasm_tests", not(feature = "contract")))]
+compile_error!(
+    "Feature combination error: 'wasm_tests' requires the 'contract' feature. \
+    Please enable the 'contract' feature or use default features."
+);
+
+#[cfg(all(feature = "upgrade_rollback_tests", not(feature = "contract")))]
+compile_error!(
+    "Feature combination error: 'upgrade_rollback_tests' requires the 'contract' feature. \
+    Please enable the 'contract' feature or use default features."
+);
+
+#[cfg(all(feature = "governance_contract_tests", not(feature = "contract")))]
+compile_error!(
+    "Feature combination error: 'governance_contract_tests' requires the 'contract' feature. \
+    Please enable the 'contract' feature or use default features."
+);
+
+// 'testutils' relies on host capabilities and std; it cannot be targeted to wasm32.
+#[cfg(all(target_arch = "wasm32", feature = "testutils"))]
+compile_error!(
+    "Feature combination error: 'testutils' cannot be compiled for target wasm32-unknown-unknown. \
+    Test utilities are host-only."
+);
+
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, Address, BytesN, Env,
     String, Symbol, Vec,
 };
 pub mod asset;
 pub mod commit_reveal;
+pub mod correlation;
 pub mod error_registry;
 pub mod errors;
-mod governance;
+mod event_compatibility;
+pub mod governance;
+mod migration;
 mod multisig;
 pub mod nonce;
 pub mod pseudo_randomness;
 pub mod strict_mode;
 use multisig::MultiSig;
+
+pub use correlation::*;
 
 #[cfg(test)]
 mod test_error_registry;
@@ -42,12 +109,25 @@ pub enum ContractError {
     SnapshotRestoreAdminPending = 106,
     /// Snapshot was pruned and is no longer available
     SnapshotPruned = 107,
+    /// Pagination parameters are invalid (offset > total or limit = 0)
+    InvalidPagination = 108,
 }
 pub const STORAGE_SCHEMA_VERSION: u32 = 1;
 pub const LIVENESS_SCHEMA_VERSION: u32 = 1;
 /// Version stamp embedded in every event struct for cross-version compatibility checks.
 pub const EVENT_SCHEMA_VERSION: u32 = 1;
-const CONFIG_SNAPSHOT_LIMIT: u32 = 20;
+
+/// Maximum number of retained `CoreConfigSnapshot` entries.
+///
+/// Without this cap, `list_config_snapshots` CPU cost grows linearly with the
+/// number of snapshots accumulated over a long-lived deployment. Automatic
+/// rotation on `create_config_snapshot` and explicit `prune_old_snapshots`
+/// keep storage and listing cost bounded.
+///
+/// **Tradeoff:** A lower limit reduces listing/storage cost but shortens
+/// rollback history depth. Prefer creating a snapshot immediately before a
+/// sensitive config change so the known-good state stays within the window.
+pub const CONFIG_SNAPSHOT_LIMIT: u32 = 20;
 
 /// Maximum number of deployed contracts that can be registered.
 /// Prevents unbounded storage growth and ensures predictable gas costs.
@@ -73,7 +153,7 @@ const VERSION: u32 = 2;
 // ============================================================================
 
 #[contracttype]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpgradeEvent {
     /// The new WASM hash that was installed.
     pub new_wasm_hash: BytesN<32>,
@@ -83,6 +163,8 @@ pub struct UpgradeEvent {
     pub timestamp: u64,
     /// Event schema version for cross-version compatibility checks.
     pub event_version: u32,
+    /// Optional correlation identifier linking this event across multi-contract workflows.
+    pub correlation_id: Option<CorrelationId>,
 }
 
 /// Emitted when read-only mode is toggled.
@@ -94,6 +176,8 @@ pub struct ReadOnlyModeEvent {
     pub timestamp: u64,
     /// Event schema version for cross-version compatibility checks.
     pub event_version: u32,
+    /// Optional correlation identifier linking this event across multi-contract workflows.
+    pub correlation_id: Option<CorrelationId>,
 }
 
 /// Emitted during contract initialization to record build and deployment information.
@@ -191,6 +275,8 @@ pub struct MigrationEvent {
     pub error_message: Option<String>,
     /// Event schema version for cross-version compatibility checks.
     pub event_version: u32,
+    /// Optional correlation identifier linking this event across multi-contract workflows.
+    pub correlation_id: Option<CorrelationId>,
 }
 
 #[contracttype]
@@ -234,7 +320,6 @@ pub struct UpgradeProposalRecord {
     pub cancelled: bool,
 }
 
-
 /// [FIX-C01] Pre-committed migration hash for replay protection.
 ///
 /// Admin must call `commit_migration(target_version, hash)` before calling
@@ -257,6 +342,56 @@ pub struct MigrationCommitment {
     pub committed_at: u64,
     /// Commitment expires after this timestamp (0 = no expiry)
     pub expires_at: u64,
+}
+
+#[cfg(test)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(crate) enum MigrationTrapPoint {
+    BeforeV1ToV2,
+    DuringV1ToV2,
+    AfterV1ToV2,
+    BeforeV2ToV3,
+    DuringV2ToV3,
+    AfterV2ToV3,
+    BeforeFinalize,
+    AfterMigrationStateWrite,
+    AfterVersionWrite,
+    AfterCommitmentRemoval,
+    AfterDoneEvent,
+    AfterMonitoring,
+}
+
+#[cfg(test)]
+pub(crate) mod migration_failure_injection {
+    use super::MigrationTrapPoint;
+    use std::cell::Cell;
+
+    std::thread_local! {
+        static TRAP_POINT: Cell<Option<MigrationTrapPoint>> = const { Cell::new(None) };
+    }
+
+    pub(crate) fn set_trap_once(point: MigrationTrapPoint) {
+        TRAP_POINT.with(|trap| trap.set(Some(point)));
+    }
+
+    pub(crate) fn clear_trap() {
+        TRAP_POINT.with(|trap| trap.set(None));
+    }
+
+    pub(crate) fn maybe_trap(point: MigrationTrapPoint) {
+        let should_trap = TRAP_POINT.with(|trap| {
+            if trap.get() == Some(point) {
+                trap.set(None);
+                true
+            } else {
+                false
+            }
+        });
+
+        if should_trap {
+            panic!("injected migration failure");
+        }
+    }
 }
 
 /// [FIX-C02] Pending admin restore — two-step guard for snapshot-based admin changes.
@@ -404,7 +539,7 @@ pub enum DataKey {
     /// - Used to determine which migration functions to execute
     /// - Persists across all WASM upgrades
     Version,
-  /// WASM hash stored per proposal (for multisig upgrades)
+    /// WASM hash stored per proposal (for multisig upgrades)
     UpgradeProposal(u64),
 
     /// Proposer recorded per upgrade proposal.
@@ -421,23 +556,23 @@ pub enum DataKey {
     MigrationState,
     /// [FIX-C01] Pre-committed migration hash storage
     MigrationCommitment(u32), // keyed by target_version
-        /// Previous version before migration (for rollback support)
+    /// Previous version before migration (for rollback support)
     /// - Updated by upgrade() function
     /// - Allows comparison before and after WASM upgrade
     /// - Useful for debugging rollback scenarios
     PreviousVersion,
-    
+
     /// Configuration snapshot data by snapshot id
     /// - Stores point-in-time snapshots of admin/version/multisig config
     /// - Used for recovery and audit trails
     /// - Persists across upgrades
     ConfigSnapshot(u64),
-       /// Ordered list of retained snapshot ids
+    /// Ordered list of retained snapshot ids
     /// - Maintains order for historical queries
     /// - Limited to CONFIG_SNAPSHOT_LIMIT entries
     /// - Automatically rotates to prevent unbounded storage growth
     SnapshotIndex,
-     /// Monotonic snapshot id counter
+    /// Monotonic snapshot id counter
     /// - Increments with each create_config_snapshot() call
     /// - Ensures snapshot IDs are unique and ordered
     /// - Never decrements, safe for all future versions
@@ -448,7 +583,7 @@ pub enum DataKey {
     /// - Prevents contract state replay across networks
     /// - Must match network context during execution
     ChainId,
-   
+
     /// Network identifier for environment-specific behavior
     /// - Distinguishes mainnet from testnet contracts
     /// - May be used for feature flags or behavior divergence
@@ -624,7 +759,11 @@ mod monitoring {
     fn version_semver_string(env: &Env) -> String {
         let raw: u32 = env.storage().instance().get(&DataKey::Version).unwrap_or(0);
         // Promote legacy single-digit versions (1,2,...) to major.0.0 encoding
-        let encoded = if raw >= 10_000 { raw } else { raw.saturating_mul(10_000) };
+        let encoded = if raw >= 10_000 {
+            raw
+        } else {
+            raw.saturating_mul(10_000)
+        };
         let major = encoded / 10_000;
         let minor = (encoded % 10_000) / 100;
         let patch = encoded % 100;
@@ -636,16 +775,25 @@ mod monitoring {
         macro_rules! write_u32 {
             ($n:expr) => {
                 let n: u32 = $n;
-                if n >= 100 { buf[pos] = b'0' + (n / 100) as u8; pos += 1; }
-                if n >= 10 { buf[pos] = b'0' + ((n % 100) / 10) as u8; pos += 1; }
-                buf[pos] = b'0' + (n % 10) as u8; pos += 1;
+                if n >= 100 {
+                    buf[pos] = b'0' + (n / 100) as u8;
+                    pos += 1;
+                }
+                if n >= 10 {
+                    buf[pos] = b'0' + ((n % 100) / 10) as u8;
+                    pos += 1;
+                }
+                buf[pos] = b'0' + (n % 10) as u8;
+                pos += 1;
             };
         }
 
         write_u32!(major);
-        buf[pos] = b'.'; pos += 1;
+        buf[pos] = b'.';
+        pos += 1;
         write_u32!(minor);
-        buf[pos] = b'.'; pos += 1;
+        buf[pos] = b'.';
+        pos += 1;
         write_u32!(patch);
 
         let s = core::str::from_utf8(&buf[..pos]).unwrap_or("0.0.0");
@@ -663,28 +811,47 @@ mod monitoring {
         }
         env.events().publish(
             (symbol_short!("metric"), symbol_short!("op")),
-            OperationMetric { operation, caller, timestamp: env.ledger().timestamp(), success },
+            OperationMetric {
+                operation,
+                caller,
+                timestamp: env.ledger().timestamp(),
+                success,
+            },
         );
     }
 
     pub fn emit_performance(env: &Env, function: Symbol, duration: u64) {
         let index_key = Symbol::new(env, "perf_index");
         let mut index: Vec<Symbol> = env
-            .storage().persistent().get(&index_key).unwrap_or(Vec::new(env));
+            .storage()
+            .persistent()
+            .get(&index_key)
+            .unwrap_or(Vec::new(env));
 
         let mut already_tracked = false;
         for i in 0..index.len() {
-            if index.get(i).unwrap() == function { already_tracked = true; break; }
+            if index.get(i).unwrap() == function {
+                already_tracked = true;
+                break;
+            }
         }
 
         if !already_tracked {
             if index.len() >= MAX_TRACKED_FUNCTIONS {
                 let oldest = index.get(0).unwrap();
-                env.storage().persistent().remove(&(Symbol::new(env, "perf_cnt"), oldest.clone()));
-                env.storage().persistent().remove(&(Symbol::new(env, "perf_time"), oldest.clone()));
-                env.storage().persistent().remove(&(Symbol::new(env, "perf_last"), oldest.clone()));
+                env.storage()
+                    .persistent()
+                    .remove(&(Symbol::new(env, "perf_cnt"), oldest.clone()));
+                env.storage()
+                    .persistent()
+                    .remove(&(Symbol::new(env, "perf_time"), oldest.clone()));
+                env.storage()
+                    .persistent()
+                    .remove(&(Symbol::new(env, "perf_last"), oldest.clone()));
                 let mut trimmed = Vec::new(env);
-                for i in 1..index.len() { trimmed.push_back(index.get(i).unwrap()); }
+                for i in 1..index.len() {
+                    trimmed.push_back(index.get(i).unwrap());
+                }
                 index = trimmed;
             }
             index.push_back(function.clone());
@@ -697,12 +864,20 @@ mod monitoring {
         let count: u64 = env.storage().persistent().get(&count_key).unwrap_or(0);
         let total: u64 = env.storage().persistent().get(&time_key).unwrap_or(0);
         let timestamp = env.ledger().timestamp();
-        env.storage().persistent().set(&count_key, &count.saturating_add(1));
-        env.storage().persistent().set(&time_key, &total.saturating_add(duration));
+        env.storage()
+            .persistent()
+            .set(&count_key, &count.saturating_add(1));
+        env.storage()
+            .persistent()
+            .set(&time_key, &total.saturating_add(duration));
         env.storage().persistent().set(&last_key, &timestamp);
         env.events().publish(
             (symbol_short!("metric"), symbol_short!("perf")),
-            PerformanceMetric { function, duration, timestamp },
+            PerformanceMetric {
+                function,
+                duration,
+                timestamp,
+            },
         );
     }
 
@@ -722,8 +897,15 @@ mod monitoring {
         let errors = get_counter(env, ERROR_COUNT);
         let error_rate = if ops > 0 {
             ((errors as u128 * 10000) / ops as u128) as u32
-        } else { 0 };
-        Analytics { operation_count: ops, unique_users: users, error_count: errors, error_rate }
+        } else {
+            0
+        };
+        Analytics {
+            operation_count: ops,
+            unique_users: users,
+            error_count: errors,
+            error_rate,
+        }
     }
 
     pub fn get_state_snapshot(env: &Env) -> StateSnapshot {
@@ -742,8 +924,16 @@ mod monitoring {
         let count: u64 = env.storage().persistent().get(&count_key).unwrap_or(0);
         let total: u64 = env.storage().persistent().get(&time_key).unwrap_or(0);
         let last: u64 = env.storage().persistent().get(&last_key).unwrap_or(0);
-        let avg = if count > 0 { total / count } else { 0 };
-        PerformanceStats { function_name, call_count: count, total_time: total, avg_time: avg, last_called: last }
+        // `checked_div` returns `None` for a zero count, which is exactly the
+        // "no calls recorded yet" case.
+        let avg = total.checked_div(count).unwrap_or(0);
+        PerformanceStats {
+            function_name,
+            call_count: count,
+            total_time: total,
+            avg_time: avg,
+            last_called: last,
+        }
     }
 
     pub fn check_invariants(env: &Env) -> InvariantReport {
@@ -761,7 +951,8 @@ mod monitoring {
         let version = version_opt.unwrap_or(0);
         let version_sane = version > 0;
 
-        let previous_version_opt: Option<u32> = env.storage().instance().get(&DataKey::PreviousVersion);
+        let previous_version_opt: Option<u32> =
+            env.storage().instance().get(&DataKey::PreviousVersion);
         let previous_version_sane = match (previous_version_opt, version_opt) {
             (Some(prev), Some(curr)) => prev <= curr,
             (Some(_), None) => false,
@@ -771,25 +962,47 @@ mod monitoring {
         let chain_id: Option<String> = env.storage().instance().get(&DataKey::ChainId);
         let network_id: Option<String> = env.storage().instance().get(&DataKey::NetworkId);
         let network_pair_sane = match (chain_id, network_id) {
-            (Some(chain), Some(network)) => chain.len() > 0 && network.len() > 0,
+            (Some(chain), Some(network)) => !chain.is_empty() && !network.is_empty(),
             (None, None) => true,
             _ => false,
         };
 
-        let config_sane = admin_set && version_set && version_sane && previous_version_sane && network_pair_sane;
+        let config_sane =
+            admin_set && version_set && version_sane && previous_version_sane && network_pair_sane;
         let mut violation_count: u32 = 0;
-        if !admin_set { violation_count += 1; }
-        if !version_set || !version_sane { violation_count += 1; }
-        if !previous_version_sane { violation_count += 1; }
-        if !network_pair_sane { violation_count += 1; }
-        if error_count > operation_count { violation_count += 1; }
-        if unique_users > operation_count { violation_count += 1; }
-        if operation_count == 0 && (unique_users > 0 || error_count > 0) { violation_count += 1; }
+        if !admin_set {
+            violation_count += 1;
+        }
+        if !version_set || !version_sane {
+            violation_count += 1;
+        }
+        if !previous_version_sane {
+            violation_count += 1;
+        }
+        if !network_pair_sane {
+            violation_count += 1;
+        }
+        if error_count > operation_count {
+            violation_count += 1;
+        }
+        if unique_users > operation_count {
+            violation_count += 1;
+        }
+        if operation_count == 0 && (unique_users > 0 || error_count > 0) {
+            violation_count += 1;
+        }
 
         InvariantReport {
             healthy: config_sane && metrics_sane,
-            config_sane, metrics_sane, admin_set, version_set, version,
-            operation_count, unique_users, error_count, violation_count,
+            config_sane,
+            metrics_sane,
+            admin_set,
+            version_set,
+            version,
+            operation_count,
+            unique_users,
+            error_count,
+            violation_count,
         }
     }
 
@@ -808,6 +1021,12 @@ mod monitoring {
     }
 }
 
+#[cfg(test)]
+mod test_build_info_init_event;
+#[cfg(test)]
+mod test_config_change_timelock;
+#[cfg(test)]
+mod test_contract_registry;
 #[cfg(all(test, feature = "wasm_tests"))]
 mod test_core_monitoring;
 #[cfg(all(test, feature = "wasm_tests"))]
@@ -816,18 +1035,14 @@ mod test_pseudo_randomness;
 mod test_serialization_compatibility;
 #[cfg(test)]
 mod test_storage_layout;
-#[cfg(all(test, feature = "wasm_tests"))]
-mod test_version_helpers;
 #[cfg(test)]
 mod test_strict_mode;
 #[cfg(test)]
 mod test_timelock_boundary;
 #[cfg(test)]
-mod test_contract_registry;
-#[cfg(test)]
-mod test_config_change_timelock;
-#[cfg(test)]
-mod test_build_info_init_event;
+mod test_timelocked_pause;
+#[cfg(all(test, feature = "wasm_tests"))]
+mod test_version_helpers;
 // ==================== END MONITORING MODULE ====================
 
 #[cfg_attr(feature = "contract", contract)]
@@ -865,15 +1080,11 @@ impl GrainlifyContract {
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Version, &VERSION);
         env.storage().instance().set(&DataKey::ReadOnlyMode, &false);
-        env.storage().instance().set(&DataKey::LivenessSchemaVersion, &LIVENESS_SCHEMA_VERSION);
-        
-        Self::emit_build_info_event(
-            &env,
-            symbol_short!("adm_init"),
-            Some(admin),
-            0,
-            0,
-        );
+        env.storage()
+            .instance()
+            .set(&DataKey::LivenessSchemaVersion, &LIVENESS_SCHEMA_VERSION);
+
+        Self::emit_build_info_event(&env, symbol_short!("adm_init"), Some(admin), 0, 0);
     }
 
     // ========================================================================
@@ -904,6 +1115,13 @@ impl GrainlifyContract {
             panic!("Timelock delay not met: {} seconds remaining", remaining);
         }
 
+        // An expired proposal must never be executable, even if it previously
+        // reached the approval threshold. Checked explicitly so the revert is
+        // reported as an expiry (rather than as a generic threshold failure).
+        if MultiSig::is_expired(&env, proposal_id) {
+            panic!("Proposal expired");
+        }
+
         if !MultiSig::can_execute(&env, proposal_id) {
             panic!("Threshold not met or proposal not executable");
         }
@@ -915,12 +1133,17 @@ impl GrainlifyContract {
             .unwrap_or_else(|| panic!("Upgrade proposal not found"));
 
         let current_version: u32 = env.storage().instance().get(&DataKey::Version).unwrap_or(1);
-        env.storage().instance().set(&DataKey::PreviousVersion, &current_version);
+        env.storage()
+            .instance()
+            .set(&DataKey::PreviousVersion, &current_version);
 
         MultiSig::mark_executed(&env, proposal_id);
-        env.storage().instance().remove(&DataKey::UpgradeTimelock(proposal_id));
+        env.storage()
+            .instance()
+            .remove(&DataKey::UpgradeTimelock(proposal_id));
 
-        env.deployer().update_current_contract_wasm(wasm_hash.clone());
+        env.deployer()
+            .update_current_contract_wasm(wasm_hash.clone());
 
         env.events().publish(
             (symbol_short!("upgrade"), symbol_short!("wasm")),
@@ -929,6 +1152,7 @@ impl GrainlifyContract {
                 previous_version: current_version,
                 timestamp: env.ledger().timestamp(),
                 event_version: EVENT_SCHEMA_VERSION,
+                correlation_id: None,
             },
         );
 
@@ -938,41 +1162,14 @@ impl GrainlifyContract {
 
     /// Single-admin upgrade path
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
-        let start = env.ledger().timestamp();
-
-        #[cfg(feature = "strict-mode")]
-        {
-            let report = monitoring::check_invariants(&env);
-            strict_mode::strict_assert(report.healthy, "Strict mode: contract invariants unhealthy before upgrade");
-            strict_mode::strict_emit(&env, symbol_short!("upgrade"), symbol_short!("pre_chk"));
-        }
-
         let admin: Address = env
             .storage()
             .instance()
             .get(&DataKey::Admin)
             .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
         admin.require_auth();
-        Self::require_not_read_only(&env);
-
-        let current_version: u32 = env.storage().instance().get(&DataKey::Version).unwrap_or(1);
-        env.storage().instance().set(&DataKey::PreviousVersion, &current_version);
-        env.deployer().update_current_contract_wasm(new_wasm_hash.clone());
-
-        // [FIX-L02] Consistent event shape with execute_upgrade
-        env.events().publish(
-            (symbol_short!("upgrade"), symbol_short!("wasm")),
-            UpgradeEvent {
-                new_wasm_hash,
-                previous_version: current_version,
-                timestamp: env.ledger().timestamp(),
-                event_version: EVENT_SCHEMA_VERSION,
-            },
-        );
-
-        monitoring::track_operation(&env, symbol_short!("upgrade"), admin, true);
-        let duration = env.ledger().timestamp().saturating_sub(start);
-        monitoring::emit_performance(&env, symbol_short!("upgrade"), duration);
+        let _ = new_wasm_hash;
+        panic!("Direct upgrades disabled: use propose_upgrade and execute_upgrade");
     }
 
     // ========================================================================
@@ -1002,7 +1199,9 @@ impl GrainlifyContract {
         }
 
         let old_delay = Self::get_timelock_delay(env.clone());
-        env.storage().instance().set(&DataKey::TimelockDelay, &delay_seconds);
+        env.storage()
+            .instance()
+            .set(&DataKey::TimelockDelay, &delay_seconds);
 
         env.events().publish(
             (symbol_short!("timelock"), symbol_short!("dly_chg")),
@@ -1019,7 +1218,11 @@ impl GrainlifyContract {
             let timelock_delay = Self::get_timelock_delay(env.clone());
             let current_time = env.ledger().timestamp();
             let elapsed = current_time.saturating_sub(timelock_start);
-            if elapsed >= timelock_delay { Some(0) } else { Some(timelock_delay.saturating_sub(elapsed)) }
+            if elapsed >= timelock_delay {
+                Some(0)
+            } else {
+                Some(timelock_delay.saturating_sub(elapsed))
+            }
         } else {
             None
         }
@@ -1049,7 +1252,9 @@ impl GrainlifyContract {
         }
 
         let old_delay = Self::get_config_change_delay(env.clone());
-        env.storage().instance().set(&DataKey::ConfigChangeDelay, &delay_seconds);
+        env.storage()
+            .instance()
+            .set(&DataKey::ConfigChangeDelay, &delay_seconds);
         env.events().publish(
             (symbol_short!("cfg_tmlk"), symbol_short!("dly_chg")),
             (old_delay, delay_seconds),
@@ -1058,11 +1263,19 @@ impl GrainlifyContract {
 
     /// Creates a timelocked proposal to restore a configuration snapshot.
     pub fn propose_config_snapshot_restore(env: Env, snapshot_id: u64) -> u64 {
-        let admin: Address = env.storage().instance().get(&DataKey::Admin).expect("Admin not set");
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .expect("Admin not set");
         admin.require_auth();
         Self::require_not_read_only(&env);
 
-        if !env.storage().instance().has(&DataKey::ConfigSnapshot(snapshot_id)) {
+        if !env
+            .storage()
+            .instance()
+            .has(&DataKey::ConfigSnapshot(snapshot_id))
+        {
             panic!("Snapshot not found or has been pruned");
         }
 
@@ -1084,8 +1297,12 @@ impl GrainlifyContract {
             executed: false,
         };
 
-        env.storage().instance().set(&DataKey::ConfigChangeProposal(proposal_id), &proposal);
-        env.storage().instance().set(&DataKey::ConfigChangeCounter, &proposal_id);
+        env.storage()
+            .instance()
+            .set(&DataKey::ConfigChangeProposal(proposal_id), &proposal);
+        env.storage()
+            .instance()
+            .set(&DataKey::ConfigChangeCounter, &proposal_id);
         env.events().publish(
             (symbol_short!("cfg_tmlk"), symbol_short!("propose")),
             (proposal_id, snapshot_id, proposal.execute_after),
@@ -1095,7 +1312,9 @@ impl GrainlifyContract {
 
     /// Returns a config-change proposal by id.
     pub fn get_config_change_proposal(env: Env, proposal_id: u64) -> Option<ConfigChangeProposal> {
-        env.storage().instance().get(&DataKey::ConfigChangeProposal(proposal_id))
+        env.storage()
+            .instance()
+            .get(&DataKey::ConfigChangeProposal(proposal_id))
     }
 
     /// Returns remaining delay in seconds for a config-change proposal.
@@ -1121,7 +1340,11 @@ impl GrainlifyContract {
 
     /// Cancels a pending config-change proposal.
     pub fn cancel_config_change(env: Env, proposal_id: u64) {
-        let admin: Address = env.storage().instance().get(&DataKey::Admin).expect("Admin not set");
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .expect("Admin not set");
         admin.require_auth();
         Self::require_not_read_only(&env);
 
@@ -1139,7 +1362,9 @@ impl GrainlifyContract {
         }
 
         proposal.cancelled = true;
-        env.storage().instance().set(&DataKey::ConfigChangeProposal(proposal_id), &proposal);
+        env.storage()
+            .instance()
+            .set(&DataKey::ConfigChangeProposal(proposal_id), &proposal);
         env.events().publish(
             (symbol_short!("cfg_tmlk"), symbol_short!("cancel")),
             proposal_id,
@@ -1172,7 +1397,9 @@ impl GrainlifyContract {
 
         Self::restore_snapshot_with_checks(&env, proposal.snapshot_id);
         proposal.executed = true;
-        env.storage().instance().set(&DataKey::ConfigChangeProposal(proposal_id), &proposal);
+        env.storage()
+            .instance()
+            .set(&DataKey::ConfigChangeProposal(proposal_id), &proposal);
         env.events().publish(
             (symbol_short!("cfg_tmlk"), symbol_short!("exec")),
             (proposal_id, proposal.snapshot_id, now),
@@ -1206,13 +1433,24 @@ impl GrainlifyContract {
         macro_rules! write_u32 {
             ($n:expr) => {
                 let n: u32 = $n;
-                if n >= 100 { buf[pos] = b'0' + (n / 100) as u8; pos += 1; }
-                if n >= 10 { buf[pos] = b'0' + ((n % 100) / 10) as u8; pos += 1; }
-                buf[pos] = b'0' + (n % 10) as u8; pos += 1;
+                if n >= 100 {
+                    buf[pos] = b'0' + (n / 100) as u8;
+                    pos += 1;
+                }
+                if n >= 10 {
+                    buf[pos] = b'0' + ((n % 100) / 10) as u8;
+                    pos += 1;
+                }
+                buf[pos] = b'0' + (n % 10) as u8;
+                pos += 1;
             };
         }
-        write_u32!(major); buf[pos] = b'.'; pos += 1;
-        write_u32!(minor); buf[pos] = b'.'; pos += 1;
+        write_u32!(major);
+        buf[pos] = b'.';
+        pos += 1;
+        write_u32!(minor);
+        buf[pos] = b'.';
+        pos += 1;
         write_u32!(patch);
 
         let s = core::str::from_utf8(&buf[..pos]).unwrap_or("0.0.0");
@@ -1221,13 +1459,21 @@ impl GrainlifyContract {
 
     pub fn get_version_numeric_encoded(env: Env) -> u32 {
         let raw: u32 = env.storage().instance().get(&DataKey::Version).unwrap_or(0);
-        if raw >= 10_000 { raw } else { raw.saturating_mul(10_000) }
+        if raw >= 10_000 {
+            raw
+        } else {
+            raw.saturating_mul(10_000)
+        }
     }
 
     pub fn require_min_version(env: Env, min_numeric: u32) {
         let cur = Self::get_version_numeric_encoded(env.clone());
-        if cur == 0 { panic!("{}", ContractError::NotInitialized as u32); }
-        if cur < min_numeric { panic!("version_too_low"); }
+        if cur == 0 {
+            panic!("{}", ContractError::NotInitialized as u32);
+        }
+        if cur < min_numeric {
+            panic!("version_too_low");
+        }
     }
 
     pub fn set_version(env: Env, new_version: u32) {
@@ -1235,7 +1481,9 @@ impl GrainlifyContract {
         let admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();
         admin.require_auth();
         Self::require_not_read_only(&env);
-        env.storage().instance().set(&DataKey::Version, &new_version);
+        env.storage()
+            .instance()
+            .set(&DataKey::Version, &new_version);
         monitoring::track_operation(&env, symbol_short!("set_ver"), admin, true);
         let duration = env.ledger().timestamp().saturating_sub(start);
         monitoring::emit_performance(&env, symbol_short!("set_ver"), duration);
@@ -1246,36 +1494,74 @@ impl GrainlifyContract {
     // ========================================================================
 
     pub fn is_read_only(env: Env) -> bool {
-        env.storage().instance().get(&DataKey::ReadOnlyMode).unwrap_or(false)
+        env.storage()
+            .instance()
+            .get(&DataKey::ReadOnlyMode)
+            .unwrap_or(false)
     }
 
     pub fn set_read_only_mode(env: Env, enabled: bool) {
         let admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();
         admin.require_auth();
-        env.storage().instance().set(&DataKey::ReadOnlyMode, &enabled);
+        env.storage()
+            .instance()
+            .set(&DataKey::ReadOnlyMode, &enabled);
         env.events().publish(
             (symbol_short!("ROModeChg"),),
-            ReadOnlyModeEvent { enabled, admin, timestamp: env.ledger().timestamp(), event_version: EVENT_SCHEMA_VERSION },
+            ReadOnlyModeEvent {
+                enabled,
+                admin,
+                timestamp: env.ledger().timestamp(),
+                event_version: EVENT_SCHEMA_VERSION,
+                correlation_id: None,
+            },
         );
     }
 
     fn require_not_read_only(env: &Env) {
-        let read_only: bool = env.storage().instance().get(&DataKey::ReadOnlyMode).unwrap_or(false);
-        if read_only { panic!("Read-only mode"); }
+        let read_only: bool = env
+            .storage()
+            .instance()
+            .get(&DataKey::ReadOnlyMode)
+            .unwrap_or(false);
+        if read_only {
+            panic!("Read-only mode");
+        }
     }
 
     // ========================================================================
     // Config Snapshots
     // ========================================================================
 
+    /// Capture the current admin/version/multisig configuration into a new
+    /// `CoreConfigSnapshot`.
+    ///
+    /// # Authorization
+    /// Requires the current admin.
+    ///
+    /// # Retention
+    /// Retained snapshot count is capped at [`CONFIG_SNAPSHOT_LIMIT`]. When the
+    /// limit is exceeded the oldest snapshot is removed automatically (FIFO).
+    /// Use [`Self::prune_old_snapshots`] to shrink the window further.
+    ///
+    /// # Security
+    /// Blocked in read-only mode. Snapshot IDs are monotonic and never reused.
     pub fn create_config_snapshot(env: Env) -> u64 {
-        let admin: Address = env.storage().instance().get(&DataKey::Admin).expect("Admin not set");
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .expect("Admin not set");
         admin.require_auth();
         // [GUARDRAIL] Snapshots are state mutations — blocked in read-only mode
         Self::require_not_read_only(&env);
 
-        let next_id: u64 = env.storage().instance()
-            .get(&DataKey::SnapshotCounter).unwrap_or(0) + 1;
+        let next_id: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::SnapshotCounter)
+            .unwrap_or(0)
+            + 1;
 
         let (multisig_threshold, multisig_signers) = match MultiSig::get_config_opt(&env) {
             Some(cfg) => (cfg.threshold, cfg.signers),
@@ -1292,22 +1578,26 @@ impl GrainlifyContract {
             multisig_signers,
         };
 
-        env.storage().instance().set(&DataKey::ConfigSnapshot(next_id), &snapshot);
+        env.storage()
+            .instance()
+            .set(&DataKey::ConfigSnapshot(next_id), &snapshot);
 
-        let mut index: Vec<u64> = env.storage().instance()
-            .get(&DataKey::SnapshotIndex).unwrap_or(Vec::new(&env));
+        let mut index: Vec<u64> = env
+            .storage()
+            .instance()
+            .get(&DataKey::SnapshotIndex)
+            .unwrap_or(Vec::new(&env));
         index.push_back(next_id);
 
-        if index.len() > CONFIG_SNAPSHOT_LIMIT {
-            let oldest_snapshot_id = index.get(0).unwrap();
-            env.storage().instance().remove(&DataKey::ConfigSnapshot(oldest_snapshot_id));
-            let mut trimmed = Vec::new(&env);
-            for i in 1..index.len() { trimmed.push_back(index.get(i).unwrap()); }
-            index = trimmed;
-        }
+        // Auto-rotate when retention limit is exceeded.
+        Self::trim_snapshot_index_to(&env, &mut index, CONFIG_SNAPSHOT_LIMIT);
 
-        env.storage().instance().set(&DataKey::SnapshotIndex, &index);
-        env.storage().instance().set(&DataKey::SnapshotCounter, &next_id);
+        env.storage()
+            .instance()
+            .set(&DataKey::SnapshotIndex, &index);
+        env.storage()
+            .instance()
+            .set(&DataKey::SnapshotCounter, &next_id);
 
         env.events().publish(
             (symbol_short!("cfg_snap"), symbol_short!("create")),
@@ -1316,48 +1606,223 @@ impl GrainlifyContract {
         next_id
     }
 
-    pub fn list_config_snapshots(env: Env) -> Vec<CoreConfigSnapshot> {
-        let index: Vec<u64> = env.storage().instance()
-            .get(&DataKey::SnapshotIndex).unwrap_or(Vec::new(&env));
+    /// List retained config snapshots with optional pagination.
+    ///
+    /// Mirrors `view-facade::list_contracts`: callers pass optional `offset`
+    /// and `limit` to bound result size and CPU cost. Prefer paginated reads
+    /// over [`Self::list_config_snapshots_all`] for indexer-style scans.
+    ///
+    /// # Arguments
+    /// * `offset` — Number of entries to skip from the oldest end (default: 0).
+    /// * `limit` — Maximum number of entries to return (default: remaining).
+    ///
+    /// # Errors
+    /// * [`ContractError::InvalidPagination`] — if `offset > total` or
+    ///   `limit` is explicitly `0`.
+    ///
+    /// # Note
+    /// Pure view — no authorization required.
+    pub fn list_config_snapshots(
+        env: Env,
+        offset: Option<u32>,
+        limit: Option<u32>,
+    ) -> Result<Vec<CoreConfigSnapshot>, ContractError> {
+        let index: Vec<u64> = env
+            .storage()
+            .instance()
+            .get(&DataKey::SnapshotIndex)
+            .unwrap_or(Vec::new(&env));
+        let total = index.len();
+        let offset = offset.unwrap_or(0);
+
+        if offset > total {
+            return Err(ContractError::InvalidPagination);
+        }
+        // Explicit zero limit is invalid; `None` means "all remaining", which
+        // may be zero when the index is empty (return Ok(empty)).
+        let limit = match limit {
+            Some(0) => return Err(ContractError::InvalidPagination),
+            Some(l) => l,
+            None => total.saturating_sub(offset),
+        };
+
+        let end = if offset.saturating_add(limit) > total {
+            total
+        } else {
+            offset + limit
+        };
+
         let mut snapshots: Vec<CoreConfigSnapshot> = Vec::new(&env);
-        for i in 0..index.len() {
+        for i in offset..end {
             let snapshot_id = index.get(i).unwrap();
-            if let Some(snapshot) = env.storage().instance()
+            if let Some(snapshot) = env
+                .storage()
+                .instance()
                 .get::<DataKey, CoreConfigSnapshot>(&DataKey::ConfigSnapshot(snapshot_id))
             {
                 snapshots.push_back(snapshot);
             }
         }
-        snapshots
+        Ok(snapshots)
     }
 
+    /// Return all retained config snapshots (legacy / small-N convenience).
+    ///
+    /// Equivalent to `list_config_snapshots(None, None)` but always succeeds.
+    /// For large retained sets prefer the paginated form to bound CPU cost.
+    ///
+    /// # Note
+    /// Pure view — no authorization required.
+    pub fn list_config_snapshots_all(env: Env) -> Vec<CoreConfigSnapshot> {
+        // `None, None` never yields InvalidPagination (empty index returns Ok([])).
+        Self::list_config_snapshots(env, None, None).unwrap()
+    }
+
+    /// Prune oldest snapshots, retaining at most `keep_count` most-recent entries.
+    ///
+    /// # Authorization
+    /// Requires the current admin. Blocked in read-only mode.
+    ///
+    /// # Arguments
+    /// * `keep_count` — Number of newest snapshots to retain. Capped at
+    ///   [`CONFIG_SNAPSHOT_LIMIT`]. Pass `0` to remove all retained snapshots.
+    ///
+    /// # Returns
+    /// Number of snapshots removed.
+    ///
+    /// # Tradeoff
+    /// Aggressive pruning frees storage and bounds listing cost, but permanently
+    /// destroys older rollback points. `get_config_snapshot` / `restore_config_snapshot`
+    /// for pruned IDs will fail; unrelated retained snapshots remain fully usable.
+    ///
+    /// # Security
+    /// Admin-gated mutation. Does not alter live config — only snapshot history.
+    pub fn prune_old_snapshots(env: Env, keep_count: u32) -> u32 {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .expect("Admin not set");
+        admin.require_auth();
+        Self::require_not_read_only(&env);
+
+        let keep = if keep_count > CONFIG_SNAPSHOT_LIMIT {
+            CONFIG_SNAPSHOT_LIMIT
+        } else {
+            keep_count
+        };
+
+        let mut index: Vec<u64> = env
+            .storage()
+            .instance()
+            .get(&DataKey::SnapshotIndex)
+            .unwrap_or(Vec::new(&env));
+        let before = index.len();
+        Self::trim_snapshot_index_to(&env, &mut index, keep);
+        let pruned = before.saturating_sub(index.len());
+
+        env.storage()
+            .instance()
+            .set(&DataKey::SnapshotIndex, &index);
+
+        env.events().publish(
+            (symbol_short!("cfg_snap"), symbol_short!("prune")),
+            (pruned, keep, env.ledger().timestamp()),
+        );
+        pruned
+    }
+
+    /// Drop oldest index entries until `index.len() <= keep`.
+    /// Removes corresponding `ConfigSnapshot` storage slots.
+    fn trim_snapshot_index_to(env: &Env, index: &mut Vec<u64>, keep: u32) {
+        while index.len() > keep {
+            let oldest_snapshot_id = index.get(0).unwrap();
+            env.storage()
+                .instance()
+                .remove(&DataKey::ConfigSnapshot(oldest_snapshot_id));
+            let mut trimmed = Vec::new(env);
+            for i in 1..index.len() {
+                trimmed.push_back(index.get(i).unwrap());
+            }
+            *index = trimmed;
+        }
+    }
+
+    /// Retrieve a specific retained snapshot by id.
+    ///
+    /// Returns `None` when the id was never created or has been pruned.
+    ///
+    /// # Note
+    /// Pure view — no authorization required.
     pub fn get_config_snapshot(env: Env, snapshot_id: u64) -> Option<CoreConfigSnapshot> {
-        env.storage().instance().get(&DataKey::ConfigSnapshot(snapshot_id))
+        env.storage()
+            .instance()
+            .get(&DataKey::ConfigSnapshot(snapshot_id))
     }
 
+    /// Return the most recently retained config snapshot, if any.
+    ///
+    /// # Note
+    /// Pure view — no authorization required.
     pub fn get_latest_config_snapshot(env: Env) -> Option<CoreConfigSnapshot> {
-        let index: Vec<u64> = env.storage().instance()
-            .get(&DataKey::SnapshotIndex).unwrap_or(Vec::new(&env));
-        if index.is_empty() { return None; }
+        let index: Vec<u64> = env
+            .storage()
+            .instance()
+            .get(&DataKey::SnapshotIndex)
+            .unwrap_or(Vec::new(&env));
+        if index.is_empty() {
+            return None;
+        }
         let latest_id = index.get(index.len() - 1).unwrap();
-        env.storage().instance().get(&DataKey::ConfigSnapshot(latest_id))
+        env.storage()
+            .instance()
+            .get(&DataKey::ConfigSnapshot(latest_id))
     }
 
+    /// Number of currently retained config snapshots (≤ [`CONFIG_SNAPSHOT_LIMIT`]).
+    ///
+    /// Useful for pagination calculations alongside [`Self::list_config_snapshots`].
+    ///
+    /// # Note
+    /// Pure view — no authorization required.
     pub fn get_snapshot_count(env: Env) -> u32 {
-        let index: Vec<u64> = env.storage().instance()
-            .get(&DataKey::SnapshotIndex).unwrap_or(Vec::new(&env));
+        let index: Vec<u64> = env
+            .storage()
+            .instance()
+            .get(&DataKey::SnapshotIndex)
+            .unwrap_or(Vec::new(&env));
         index.len()
     }
 
+    /// Hard retention ceiling for config snapshots.
+    ///
+    /// # Note
+    /// Pure view — no authorization required.
+    pub fn get_config_snapshot_limit(_env: Env) -> u32 {
+        CONFIG_SNAPSHOT_LIMIT
+    }
+
+    /// Diff two retained snapshots by id.
+    ///
+    /// Cost is O(1) with respect to total snapshot count — only the two
+    /// addressed entries are loaded. Panics if either id is missing/pruned.
+    ///
+    /// # Note
+    /// Pure view — no authorization required.
     pub fn compare_snapshots(env: Env, from_id: u64, to_id: u64) -> SnapshotDiff {
-        let from: CoreConfigSnapshot = env.storage().instance()
+        let from: CoreConfigSnapshot = env
+            .storage()
+            .instance()
             .get(&DataKey::ConfigSnapshot(from_id))
             .unwrap_or_else(|| panic!("Snapshot not found: from_id"));
-        let to: CoreConfigSnapshot = env.storage().instance()
+        let to: CoreConfigSnapshot = env
+            .storage()
+            .instance()
             .get(&DataKey::ConfigSnapshot(to_id))
             .unwrap_or_else(|| panic!("Snapshot not found: to_id"));
         SnapshotDiff {
-            from_id, to_id,
+            from_id,
+            to_id,
             admin_changed: from.admin != to.admin,
             version_changed: from.version != to.version,
             previous_version_changed: from.previous_version != to.previous_version,
@@ -1377,8 +1842,11 @@ impl GrainlifyContract {
     /// If the snapshot does NOT change the admin, restore applies immediately
     /// (same behavior as before).
     pub fn restore_config_snapshot(env: Env, snapshot_id: u64) {
-        let admin: Address = env.storage().instance()
-            .get(&DataKey::Admin).expect("Admin not set");
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .expect("Admin not set");
         admin.require_auth();
         // [GUARDRAIL] Restores mutate state — blocked in read-only mode
         Self::require_not_read_only(&env);
@@ -1392,9 +1860,10 @@ impl GrainlifyContract {
     }
 
     fn restore_snapshot_with_checks(env: &Env, snapshot_id: u64) {
-
         // [FIX-M02] Explicit error when snapshot is pruned
-        let snapshot: CoreConfigSnapshot = env.storage().instance()
+        let snapshot: CoreConfigSnapshot = env
+            .storage()
+            .instance()
             .get(&DataKey::ConfigSnapshot(snapshot_id))
             .unwrap_or_else(|| panic!("{}", ContractError::SnapshotPruned as u32));
 
@@ -1402,14 +1871,17 @@ impl GrainlifyContract {
 
         // [GUARDRAIL] Prevent no-op restore to save gas
         let current_version: u32 = env.storage().instance().get(&DataKey::Version).unwrap_or(0);
-        let multisig_opt = MultiSig::get_config_opt(&env);
+        let multisig_opt = MultiSig::get_config_opt(env);
         let current_threshold = multisig_opt.as_ref().map(|c| c.threshold).unwrap_or(0);
-        let current_signers = multisig_opt.as_ref().map(|c| c.signers.clone()).unwrap_or(Vec::new(&env));
+        let current_signers = multisig_opt
+            .as_ref()
+            .map(|c| c.signers.clone())
+            .unwrap_or(Vec::new(env));
 
-        if snapshot.version == current_version 
-            && snapshot.admin == current_admin 
-            && snapshot.multisig_threshold == current_threshold 
-            && snapshot.multisig_signers == current_signers 
+        if snapshot.version == current_version
+            && snapshot.admin == current_admin
+            && snapshot.multisig_threshold == current_threshold
+            && snapshot.multisig_signers == current_signers
         {
             return;
         }
@@ -1421,11 +1893,19 @@ impl GrainlifyContract {
             // Create pending restore — new admin must confirm
             let pending = PendingAdminRestore {
                 snapshot_id,
-                proposed_admin: snapshot.admin.clone().expect("Snapshot has no admin to restore"),
+                proposed_admin: snapshot
+                    .admin
+                    .clone()
+                    .expect("Snapshot has no admin to restore"),
                 initiated_at: env.ledger().timestamp(),
-                expires_at: env.ledger().timestamp().saturating_add(DEFAULT_TIMELOCK_DELAY),
+                expires_at: env
+                    .ledger()
+                    .timestamp()
+                    .saturating_add(DEFAULT_TIMELOCK_DELAY),
             };
-            env.storage().instance().set(&DataKey::PendingAdminRestore, &pending);
+            env.storage()
+                .instance()
+                .set(&DataKey::PendingAdminRestore, &pending);
 
             env.events().publish(
                 (symbol_short!("cfg_snap"), symbol_short!("adm_pnd")),
@@ -1436,7 +1916,7 @@ impl GrainlifyContract {
         }
 
         // Admin unchanged — apply restore immediately
-        Self::apply_snapshot_restore(&env, &snapshot);
+        Self::apply_snapshot_restore(env, &snapshot);
     }
 
     /// [FIX-C02] The proposed new admin confirms an admin-changing snapshot restore.
@@ -1444,7 +1924,9 @@ impl GrainlifyContract {
     /// Only the address that would BECOME the new admin can confirm this.
     /// This ensures a compromised old key cannot silently transfer control.
     pub fn confirm_admin_restore(env: Env, snapshot_id: u64) {
-        let pending: PendingAdminRestore = env.storage().instance()
+        let pending: PendingAdminRestore = env
+            .storage()
+            .instance()
             .get(&DataKey::PendingAdminRestore)
             .unwrap_or_else(|| panic!("No pending admin restore found"));
 
@@ -1460,17 +1942,23 @@ impl GrainlifyContract {
 
         // Check expiry
         if env.ledger().timestamp() > pending.expires_at {
-            env.storage().instance().remove(&DataKey::PendingAdminRestore);
+            env.storage()
+                .instance()
+                .remove(&DataKey::PendingAdminRestore);
             panic!("Pending admin restore has expired");
         }
 
-        let snapshot: CoreConfigSnapshot = env.storage().instance()
+        let snapshot: CoreConfigSnapshot = env
+            .storage()
+            .instance()
             .get(&DataKey::ConfigSnapshot(snapshot_id))
             .unwrap_or_else(|| panic!("Snapshot not found"));
 
         Self::apply_snapshot_restore(&env, &snapshot);
 
-        env.storage().instance().remove(&DataKey::PendingAdminRestore);
+        env.storage()
+            .instance()
+            .remove(&DataKey::PendingAdminRestore);
 
         env.events().publish(
             (symbol_short!("cfg_snap"), symbol_short!("adm_conf")),
@@ -1481,15 +1969,22 @@ impl GrainlifyContract {
     /// Internal: applies snapshot state to storage
     fn apply_snapshot_restore(env: &Env, snapshot: &CoreConfigSnapshot) {
         if let Some(ref snapshot_admin) = snapshot.admin {
-            env.storage().instance().set(&DataKey::Admin, snapshot_admin);
+            env.storage()
+                .instance()
+                .set(&DataKey::Admin, snapshot_admin);
         } else {
             env.storage().instance().remove(&DataKey::Admin);
         }
 
-        env.storage().instance().set(&DataKey::Version, &snapshot.version);
+        env.storage()
+            .instance()
+            .set(&DataKey::Version, &snapshot.version);
 
         match snapshot.previous_version {
-            Some(prev) => env.storage().instance().set(&DataKey::PreviousVersion, &prev),
+            Some(prev) => env
+                .storage()
+                .instance()
+                .set(&DataKey::PreviousVersion, &prev),
             None => env.storage().instance().remove(&DataKey::PreviousVersion),
         }
 
@@ -1507,24 +2002,37 @@ impl GrainlifyContract {
     /// [FIX-L04] Returns None on inconsistency instead of panicking — view fn safety
     pub fn get_rollback_info(env: Env) -> RollbackInfo {
         let current_version: u32 = env.storage().instance().get(&DataKey::Version).unwrap_or(0);
-        let previous_version: u32 = env.storage().instance().get(&DataKey::PreviousVersion).unwrap_or(0);
+        let previous_version: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::PreviousVersion)
+            .unwrap_or(0);
         let rollback_available = previous_version > 0;
 
-        let migration_state: Option<MigrationState> = env.storage().instance().get(&DataKey::MigrationState);
+        let migration_state: Option<MigrationState> =
+            env.storage().instance().get(&DataKey::MigrationState);
         let has_migration = migration_state.is_some();
-        let migration_from_version = migration_state.as_ref().map(|m| m.from_version).unwrap_or(0);
+        let migration_from_version = migration_state
+            .as_ref()
+            .map(|m| m.from_version)
+            .unwrap_or(0);
         let migration_to_version = migration_state.as_ref().map(|m| m.to_version).unwrap_or(0);
         let migration_timestamp = migration_state.as_ref().map(|m| m.migrated_at).unwrap_or(0);
 
-        let index: Vec<u64> = env.storage().instance()
-            .get(&DataKey::SnapshotIndex).unwrap_or(Vec::new(&env));
+        let index: Vec<u64> = env
+            .storage()
+            .instance()
+            .get(&DataKey::SnapshotIndex)
+            .unwrap_or(Vec::new(&env));
         let snapshot_count = index.len();
         let has_snapshot = snapshot_count > 0;
 
         // [FIX-L04] Use Option pattern instead of panic on inconsistency
         let (latest_snapshot_id, latest_snapshot_version) = if has_snapshot {
             let latest_id = index.get(snapshot_count - 1).unwrap();
-            let snap: Option<CoreConfigSnapshot> = env.storage().instance()
+            let snap: Option<CoreConfigSnapshot> = env
+                .storage()
+                .instance()
                 .get(&DataKey::ConfigSnapshot(latest_id));
             match snap {
                 Some(s) => (latest_id, s.version),
@@ -1535,10 +2043,17 @@ impl GrainlifyContract {
         };
 
         RollbackInfo {
-            current_version, previous_version, rollback_available,
-            has_migration, migration_from_version, migration_to_version,
-            migration_timestamp, snapshot_count, has_snapshot,
-            latest_snapshot_id, latest_snapshot_version,
+            current_version,
+            previous_version,
+            rollback_available,
+            has_migration,
+            migration_from_version,
+            migration_to_version,
+            migration_timestamp,
+            snapshot_count,
+            has_snapshot,
+            latest_snapshot_id,
+            latest_snapshot_version,
         }
     }
 
@@ -1566,14 +2081,23 @@ impl GrainlifyContract {
 
     pub fn verify_storage_layout(env: Env) -> bool {
         let admin_ok = env.storage().instance().has(&DataKey::Admin)
-            && env.storage().instance().get::<_, Address>(&DataKey::Admin).is_some();
+            && env
+                .storage()
+                .instance()
+                .get::<_, Address>(&DataKey::Admin)
+                .is_some();
 
         let version_ok = env.storage().instance().has(&DataKey::Version)
-            && env.storage().instance().get::<_, u32>(&DataKey::Version).is_some();
+            && env
+                .storage()
+                .instance()
+                .get::<_, u32>(&DataKey::Version)
+                .is_some();
 
         let migration_ok = if env.storage().instance().has(&DataKey::MigrationState) {
             // [FIX-L03] Also verify MigrationState schema is readable
-            env.storage().instance()
+            env.storage()
+                .instance()
                 .get::<_, crate::MigrationState>(&DataKey::MigrationState)
                 .is_some()
         } else {
@@ -1787,11 +2311,7 @@ impl GrainlifyContract {
             .instance()
             .get(&DataKey::ReadOnlyMode)
             .unwrap_or(false);
-        let version: u32 = env
-            .storage()
-            .instance()
-            .get(&DataKey::Version)
-            .unwrap_or(0);
+        let version: u32 = env.storage().instance().get(&DataKey::Version).unwrap_or(0);
         let healthy = monitoring::check_invariants(&env).healthy;
         let last_ping_ts: u64 = env
             .storage()
@@ -1841,7 +2361,9 @@ impl GrainlifyContract {
         admin.require_auth();
         Self::require_not_read_only(&env);
         let ts = env.ledger().timestamp();
-        env.storage().instance().set(&DataKey::WatchdogLastPing, &ts);
+        env.storage()
+            .instance()
+            .set(&DataKey::WatchdogLastPing, &ts);
         env.events().publish(
             (symbol_short!("watchdog"), symbol_short!("ping")),
             (admin, ts),
@@ -1864,7 +2386,12 @@ impl GrainlifyContract {
 
     pub fn get_migration_state(env: Env) -> Option<MigrationState> {
         if env.storage().instance().has(&DataKey::MigrationState) {
-            Some(env.storage().instance().get(&DataKey::MigrationState).unwrap())
+            Some(
+                env.storage()
+                    .instance()
+                    .get(&DataKey::MigrationState)
+                    .unwrap(),
+            )
         } else {
             None
         }
@@ -1872,10 +2399,37 @@ impl GrainlifyContract {
 
     pub fn get_previous_version(env: Env) -> Option<u32> {
         if env.storage().instance().has(&DataKey::PreviousVersion) {
-            Some(env.storage().instance().get(&DataKey::PreviousVersion).unwrap())
+            Some(
+                env.storage()
+                    .instance()
+                    .get(&DataKey::PreviousVersion)
+                    .unwrap(),
+            )
         } else {
             None
         }
+    }
+
+    pub fn get_migration_commitment(env: Env, target_version: u32) -> Option<MigrationCommitment> {
+        env.storage()
+            .instance()
+            .get(&DataKey::MigrationCommitment(target_version))
+    }
+
+    pub fn revoke_migration_commitment(env: Env, target_version: u32) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+        admin.require_auth();
+        env.storage()
+            .instance()
+            .remove(&DataKey::MigrationCommitment(target_version));
+        env.events().publish(
+            (symbol_short!("migrate"), symbol_short!("revoke")),
+            (target_version, env.ledger().timestamp()),
+        );
     }
 
     // ========================================================================
@@ -1911,14 +2465,10 @@ impl GrainlifyContract {
         env.storage().instance().set(&DataKey::Version, &VERSION);
         env.storage().instance().set(&DataKey::ReadOnlyMode, &false);
         env.storage().instance().set(&DataKey::ChainId, &chain_id);
-        env.storage().instance().set(&DataKey::NetworkId, &network_id);
-        Self::emit_build_info_event(
-            &env,
-            symbol_short!("net_init"),
-            Some(admin),
-            0,
-            0,
-        );
+        env.storage()
+            .instance()
+            .set(&DataKey::NetworkId, &network_id);
+        Self::emit_build_info_event(&env, symbol_short!("net_init"), Some(admin), 0, 0);
     }
 
     /// Initialize with governance configuration.
@@ -1936,15 +2486,13 @@ impl GrainlifyContract {
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Version, &VERSION);
         env.storage().instance().set(&DataKey::ReadOnlyMode, &false);
-        env.storage().instance().set(&governance::GOVERNANCE_CONFIG, &config);
-        env.storage().instance().set(&governance::PROPOSAL_COUNT, &0u32);
-        Self::emit_build_info_event(
-            &env,
-            symbol_short!("gov_init"),
-            Some(admin),
-            0,
-            0,
-        );
+        env.storage()
+            .instance()
+            .set(&governance::GOVERNANCE_CONFIG, &config);
+        env.storage()
+            .instance()
+            .set(&governance::PROPOSAL_COUNT, &0u32);
+        Self::emit_build_info_event(&env, symbol_short!("gov_init"), Some(admin), 0, 0);
     }
 
     // ========================================================================
@@ -1957,8 +2505,12 @@ impl GrainlifyContract {
     pub fn propose_upgrade(env: Env, proposer: Address, wasm_hash: BytesN<32>, expiry: u64) -> u64 {
         Self::require_not_read_only(&env);
         let proposal_id = MultiSig::propose(&env, proposer.clone(), expiry);
-        env.storage().instance().set(&DataKey::UpgradeProposal(proposal_id), &wasm_hash);
-        env.storage().instance().set(&DataKey::UpgradeProposalProposer(proposal_id), &proposer);
+        env.storage()
+            .instance()
+            .set(&DataKey::UpgradeProposal(proposal_id), &wasm_hash);
+        env.storage()
+            .instance()
+            .set(&DataKey::UpgradeProposalProposer(proposal_id), &proposer);
         proposal_id
     }
 
@@ -1967,10 +2519,15 @@ impl GrainlifyContract {
         MultiSig::approve(&env, proposal_id, signer);
         // Start timelock if threshold is now met and not already started
         if MultiSig::can_execute(&env, proposal_id)
-            && !env.storage().instance().has(&DataKey::UpgradeTimelock(proposal_id))
+            && !env
+                .storage()
+                .instance()
+                .has(&DataKey::UpgradeTimelock(proposal_id))
         {
             let now = env.ledger().timestamp();
-            env.storage().instance().set(&DataKey::UpgradeTimelock(proposal_id), &now);
+            env.storage()
+                .instance()
+                .set(&DataKey::UpgradeTimelock(proposal_id), &now);
             env.events().publish(
                 (Symbol::new(&env, "timelock"), Symbol::new(&env, "started")),
                 (proposal_id, now),
@@ -1981,7 +2538,9 @@ impl GrainlifyContract {
     /// Cancel a pending upgrade proposal. Any signer may cancel.
     pub fn cancel_upgrade(env: Env, proposal_id: u64, canceller: Address) {
         MultiSig::cancel(&env, proposal_id, canceller);
-        env.storage().instance().remove(&DataKey::UpgradeTimelock(proposal_id));
+        env.storage()
+            .instance()
+            .remove(&DataKey::UpgradeTimelock(proposal_id));
     }
 
     /// Return the upgrade proposal record for a given proposal ID, or None.
@@ -1994,9 +2553,72 @@ impl GrainlifyContract {
     // ========================================================================
 
     /// Pre-commit a migration hash for replay protection.
+    ///
     /// Must be called before `migrate()` with the same target_version and hash.
+    /// This two-step commit-reveal pattern prevents unauthorized or replayed migrations
+    /// by requiring the admin to publish the migration hash in a separate transaction
+    /// before execution.
+    ///
+    /// # Parameters
+    ///
+    /// * `target_version` - The contract version to authorize for migration. Must be
+    ///   greater than the current version when `migrate()` is called.
+    /// * `hash` - SHA-256 hash of the migration data/payload. This hash must match
+    ///   exactly when calling `migrate()`, providing cryptographic binding between
+    ///   the commitment and the actual migration.
+    /// * `expires_at` - Absolute ledger timestamp when this commitment expires.
+    ///   Set to `0` for no expiry. If non-zero, `migrate()` will fail if called after
+    ///   this timestamp, and the commitment will be consumed to prevent replay after
+    ///   ledger timestamp resets.
+    ///
+    /// # Events
+    ///
+    /// Emits `MigrationCommittedEvent` with:
+    /// * `target_version` - The authorized version
+    /// * `hash` - The committed migration hash
+    /// * `committed_at` - Ledger timestamp when commitment was made
+    /// * `expires_at` - Expiry timestamp (0 if none)
+    ///
+    /// # Authorization
+    ///
+    /// Requires admin authorization (`admin.require_auth()`).
+    ///
+    /// # Security Considerations
+    ///
+    /// * **Replay Protection**: The commitment is consumed (deleted) after successful
+    ///   migration, preventing replay of the same migration hash.
+    /// * **Expiry**: On networks with monotonic timestamps (Stellar mainnet), an expired
+    ///   commitment cannot become valid again because time never moves backward. On test
+    ///   networks with periodic timestamp resets, an expired commitment that survives a
+    ///   failed migration (because Soroban rolls back all state on panic) can become
+    ///   valid again after a reset. Admins must treat expiry failures as requiring a
+    ///   fresh `commit_migration`.
+    /// * **Hash Binding**: The hash check is independent of timestamp checks, providing
+    ///   a standalone barrier against replay of an unintended migration payload.
+    /// * **Version Isolation**: Commitments are keyed by `target_version`, preventing
+    ///   cross-version replay (a hash committed for v3 cannot be used for v4).
+    ///
+    /// # Trust Assumptions
+    ///
+    /// * **Soroban Atomicity**: All storage writes in a contract execution are rolled
+    ///   back if the contract panics. This means the expiry check cannot consume a
+    ///   commitment on failure.
+    /// * **Ledger Timestamp Monotonicity**: The expiry mechanism is reliable only on
+    ///   networks where the ledger timestamp never moves backward (Stellar mainnet).
+    ///   On test networks with periodic resets, admins must re-commit after expiry
+    ///   failures. The migration hash provides the primary replay defense independent
+    ///   of timestamp monotonicity.
+    ///
+    /// # Errors
+    ///
+    /// * `NotInitialized` - If the contract has not been initialized
+    /// * `NotAdmin` - If caller is not the admin
+    /// * `ReadOnlyMode` - If read-only mode is enabled
     pub fn commit_migration(env: Env, target_version: u32, hash: BytesN<32>, expires_at: u64) {
-        let admin: Address = env.storage().instance().get(&DataKey::Admin)
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
             .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
         admin.require_auth();
         Self::require_not_read_only(&env);
@@ -2006,7 +2628,9 @@ impl GrainlifyContract {
             committed_at: env.ledger().timestamp(),
             expires_at,
         };
-        env.storage().instance().set(&DataKey::MigrationCommitment(target_version), &commitment);
+        env.storage()
+            .instance()
+            .set(&DataKey::MigrationCommitment(target_version), &commitment);
         env.events().publish(
             (symbol_short!("migrate"), symbol_short!("commit")),
             (target_version, env.ledger().timestamp()),
@@ -2017,21 +2641,100 @@ impl GrainlifyContract {
     ///
     /// Requires a prior `commit_migration` call with the same hash (replay protection).
     /// Idempotent: migrating to the same version twice is a no-op after the first call.
+    ///
+    /// # Parameters
+    ///
+    /// * `target_version` - The contract version to migrate to. Must be strictly greater
+    ///   than the current version. Supported migration paths are defined in the
+    ///   version-specific migration functions (e.g., `migrate_v1_to_v2`, `migrate_v2_to_v3`).
+    /// * `migration_hash` - SHA-256 hash of the migration data/payload. Must match the
+    ///   hash previously committed via `commit_migration()` for the same `target_version`.
+    ///
+    /// # Events
+    ///
+    /// Emits `MigrationEvent` on success with:
+    /// * `from_version` - The version before migration
+    /// * `to_version` - The version after migration
+    /// * `timestamp` - Ledger timestamp when migration executed
+    /// * `migration_hash` - The hash used for this migration
+    /// * `success` - `true` if migration succeeded
+    /// * `error_message` - `None` on success
+    ///
+    /// # Authorization
+    ///
+    /// Requires admin authorization (`admin.require_auth()`).
+    ///
+    /// # Idempotency
+    ///
+    /// If `MigrationState.to_version == target_version` already exists in storage,
+    /// the call returns immediately without re-executing migrations or emitting events.
+    /// This allows safe retry of migration operations.
+    ///
+    /// # Chaining
+    ///
+    /// If `target_version > current_version + 1`, intermediate migrations are executed
+    /// in sequence. For example, migrating from v1 to v3 will execute:
+    /// 1. `migrate_v1_to_v2(&env)`
+    /// 2. `migrate_v2_to_v3(&env)`
+    ///
+    /// # Security Considerations
+    ///
+    /// * **Commitment Verification**: The migration hash must match a previously committed
+    ///   hash for the same target version. This prevents unauthorized migrations and
+    ///   replay attacks.
+    /// * **Commitment Consumption**: After successful migration, the commitment is deleted
+    ///   from storage, preventing replay of the same migration.
+    /// * **Expiry**: If a commitment has expired (current timestamp > expires_at),
+    ///   the contract rejects the migration. Because Soroban rolls back all state on
+    ///   panic, the commitment is not consumed on failure. On networks with monotonic
+    ///   timestamps (Stellar mainnet) this is not exploitable. On test networks that
+    ///   reset timestamps, admins must re-commit after any expiry failure.
+    /// * **Hash Independence**: The hash check is independent of timestamp checks,
+    ///   providing a standalone barrier against replay of an unintended payload.
+    /// * **Version Monotonicity**: Only forward migrations are allowed (target_version > current_version).
+    ///   Downgrades are rejected to prevent state corruption.
+    ///
+    /// # Trust Assumptions
+    ///
+    /// * **Soroban Atomicity**: Because all storage writes are rolled back on panic,
+    ///   `migrate()` cannot persist the removal of an expired commitment.
+    /// * **Ledger Timestamp Monotonicity**: The expiry check is reliable only on networks
+    ///   where the ledger timestamp never moves backward. Test network resets can make
+    ///   a previously-expired commitment valid again. The migration hash binding and
+    ///   idempotency guard are the primary replay defenses independent of time.
+    ///
+    /// # Errors
+    ///
+    /// * `NotInitialized` - If the contract has not been initialized
+    /// * `NotAdmin` - If caller is not the admin
+    /// * `ReadOnlyMode` - If read-only mode is enabled
+    /// * `MigrationCommitmentNotFound` - If no commitment exists for `target_version`
+    /// * `MigrationHashMismatch` - If `migration_hash` does not match the committed hash
+    /// * `"Target version must be greater than current version"` - If `target_version <= current_version`
+    /// * `"No migration path available"` - If no migration function exists for the version step
+    /// * `"Migration commitment has expired"` - If current timestamp > commitment.expires_at
     pub fn migrate(env: Env, target_version: u32, migration_hash: BytesN<32>) {
-        let admin: Address = env.storage().instance().get(&DataKey::Admin)
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
             .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
         admin.require_auth();
         Self::require_not_read_only(&env);
 
-        // Idempotency: skip if already migrated to this version
-        if let Some(state) = env.storage().instance().get::<_, MigrationState>(&DataKey::MigrationState) {
+        if let Some(state) = env
+            .storage()
+            .instance()
+            .get::<_, MigrationState>(&DataKey::MigrationState)
+        {
             if state.to_version == target_version {
                 return;
             }
         }
 
-        // [FIX-C01] Verify commitment exists and hash matches
-        let commitment: MigrationCommitment = env.storage().instance()
+        let commitment: MigrationCommitment = env
+            .storage()
+            .instance()
             .get(&DataKey::MigrationCommitment(target_version))
             .unwrap_or_else(|| panic!("{}", ContractError::MigrationCommitmentNotFound as u32));
 
@@ -2046,20 +2749,41 @@ impl GrainlifyContract {
         }
 
         if commitment.expires_at > 0 && env.ledger().timestamp() > commitment.expires_at {
+            env.storage()
+                .instance()
+                .remove(&DataKey::MigrationCommitment(target_version));
             panic!("Migration commitment has expired");
         }
 
-        // Run version-specific migration logic
         if current_version == 1 && target_version == 2 {
-            migrate_v1_to_v2(&env);
+            #[cfg(test)]
+            migration_failure_injection::maybe_trap(MigrationTrapPoint::BeforeV1ToV2);
+            migration::migrate_v1_to_v2(&env);
+            #[cfg(test)]
+            migration_failure_injection::maybe_trap(MigrationTrapPoint::AfterV1ToV2);
         } else if current_version == 2 && target_version == 3 {
-            migrate_v2_to_v3(&env);
+            #[cfg(test)]
+            migration_failure_injection::maybe_trap(MigrationTrapPoint::BeforeV2ToV3);
+            migration::migrate_v2_to_v3(&env);
+            #[cfg(test)]
+            migration_failure_injection::maybe_trap(MigrationTrapPoint::AfterV2ToV3);
         } else if current_version == 1 && target_version == 3 {
-            migrate_v1_to_v2(&env);
-            migrate_v2_to_v3(&env);
+            #[cfg(test)]
+            migration_failure_injection::maybe_trap(MigrationTrapPoint::BeforeV1ToV2);
+            migration::migrate_v1_to_v2(&env);
+            #[cfg(test)]
+            migration_failure_injection::maybe_trap(MigrationTrapPoint::AfterV1ToV2);
+            #[cfg(test)]
+            migration_failure_injection::maybe_trap(MigrationTrapPoint::BeforeV2ToV3);
+            migration::migrate_v2_to_v3(&env);
+            #[cfg(test)]
+            migration_failure_injection::maybe_trap(MigrationTrapPoint::AfterV2ToV3);
         } else {
             panic!("No migration path available");
         }
+
+        #[cfg(test)]
+        migration_failure_injection::maybe_trap(MigrationTrapPoint::BeforeFinalize);
 
         let state = MigrationState {
             from_version: current_version,
@@ -2067,25 +2791,38 @@ impl GrainlifyContract {
             migrated_at: env.ledger().timestamp(),
             migration_hash: migration_hash.clone(),
         };
-        env.storage().instance().set(&DataKey::MigrationState, &state);
-        env.storage().instance().set(&DataKey::Version, &target_version);
+        env.storage()
+            .instance()
+            .set(&DataKey::MigrationState, &state);
+        #[cfg(test)]
+        migration_failure_injection::maybe_trap(MigrationTrapPoint::AfterMigrationStateWrite);
+        env.storage()
+            .instance()
+            .set(&DataKey::Version, &target_version);
+        #[cfg(test)]
+        migration_failure_injection::maybe_trap(MigrationTrapPoint::AfterVersionWrite);
 
-        // Consume commitment (replay protection)
-        env.storage().instance().remove(&DataKey::MigrationCommitment(target_version));
+        env.storage()
+            .instance()
+            .remove(&DataKey::MigrationCommitment(target_version));
+        #[cfg(test)]
+        migration_failure_injection::maybe_trap(MigrationTrapPoint::AfterCommitmentRemoval);
 
         env.events().publish(
             (symbol_short!("migrate"), symbol_short!("done")),
             (current_version, target_version, env.ledger().timestamp()),
         );
+        #[cfg(test)]
+        migration_failure_injection::maybe_trap(MigrationTrapPoint::AfterDoneEvent);
 
         monitoring::track_operation(&env, symbol_short!("migrate"), admin, true);
+        #[cfg(test)]
+        migration_failure_injection::maybe_trap(MigrationTrapPoint::AfterMonitoring);
     }
 
     // ========================================================================
     // Internal helpers
     // ========================================================================
-
-
 
     fn load_upgrade_proposal(env: &Env, proposal_id: u64) -> Option<UpgradeProposalRecord> {
         let wasm_hash: BytesN<32> = env
@@ -2108,10 +2845,6 @@ impl GrainlifyContract {
     }
 }
 
-fn migrate_v1_to_v2(_env: &Env) {}
-
-fn migrate_v2_to_v3(_env: &Env) {}
-
 // ============================================================================
 // Event Version Compatibility
 // ============================================================================
@@ -2122,11 +2855,17 @@ fn migrate_v2_to_v3(_env: &Env) {}
 /// events so they can surface unknown-version events instead of silently
 /// misinterpreting them.
 pub fn is_compatible_event_version(version: u32) -> bool {
-    version == EVENT_SCHEMA_VERSION
+    event_compatibility::is_compatible(version, EVENT_SCHEMA_VERSION)
 }
 
 #[cfg(test)]
 mod test_event_versioning;
+#[cfg(test)]
+mod test_migration_fixtures;
+
+#[cfg(test)]
+#[path = "test/upgrade_authorization_matrix.rs"]
+mod upgrade_authorization_matrix;
 
 // ============================================================================
 // Trait Conformance
@@ -2152,3 +2891,49 @@ impl traits::UpgradeInterface for GrainlifyContract {
     }
 }
 mod test;
+
+#[cfg(test)]
+#[path = "test/state_snapshot_tests.rs"]
+mod state_snapshot_tests;
+
+// ── Migration / upgrade test suites ────────────────────────────────────────
+// These suites existed as source files but were never wired as modules, so
+// `cargo test` silently skipped them. Declaring them here makes the
+// migration-replay and upgrade-rollback coverage part of every `cargo test`
+// run (and therefore of the contracts CI gate).
+#[cfg(test)]
+#[path = "migration_hook_tests.rs"]
+mod migration_hook_tests;
+
+#[cfg(test)]
+#[path = "test_migration_replay.rs"]
+mod test_migration_replay;
+
+#[cfg(test)]
+#[path = "test/e2e_upgrade_migration_tests.rs"]
+mod e2e_upgrade_migration_tests;
+
+#[cfg(test)]
+#[path = "test/upgrade_rollback_tests.rs"]
+mod upgrade_rollback_tests;
+
+#[cfg(test)]
+#[path = "test/upgrade_rollback_scenarios.rs"]
+mod upgrade_rollback_scenarios;
+
+// Orphaned suites wired for issue #2088 (timelocked pause, invariant entrypoints,
+// rollback guardrails, upgrade timelock). `upgrade_timelock_tests` is retained as a
+// documented stub because its coverage is superseded by `test_timelock_boundary`.
+#[cfg(test)]
+#[path = "test/invariant_entrypoints_tests.rs"]
+mod invariant_entrypoints_tests;
+
+#[cfg(test)]
+#[path = "test/snapshot_rollback_guardrails_tests.rs"]
+mod snapshot_rollback_guardrails_tests;
+
+#[cfg(test)]
+mod network_config_test;
+#[cfg(test)]
+#[path = "test/upgrade_timelock_tests.rs"]
+mod upgrade_timelock_tests;

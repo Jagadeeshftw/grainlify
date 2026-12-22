@@ -136,6 +136,8 @@ fn setup(
         &None,
         &None,
     );
+    // Delegate / capability ops require Active status; publish after init.
+    client.publish_program(&program_id, &admin);
     (client, program_id, payout_key, admin)
 }
 
@@ -171,7 +173,7 @@ fn test_rbac_admin_can_rotate() {
 
 /// An arbitrary third party cannot rotate the key.
 #[test]
-#[should_panic(expected = "Unauthorized")]
+#[should_panic(expected = "Error(Contract, #1)")]
 fn test_rbac_unauthorized_caller_rejected() {
     let env = Env::default();
     let (client, program_id, _payout_key, _admin) = setup(&env);
@@ -183,7 +185,7 @@ fn test_rbac_unauthorized_caller_rejected() {
 
 /// After rotation the old key is immediately invalidated and cannot rotate again.
 #[test]
-#[should_panic(expected = "Unauthorized")]
+#[should_panic(expected = "Error(Contract, #1)")]
 fn test_rbac_old_key_cannot_rotate_after_replacement() {
     let env = Env::default();
     let (client, program_id, old_key, _admin) = setup(&env);
@@ -204,7 +206,7 @@ fn test_rbac_old_key_cannot_rotate_after_replacement() {
 /// Key rotation is a privileged operation reserved for the payout key itself
 /// or the contract admin — delegates are explicitly excluded.
 #[test]
-#[should_panic(expected = "Unauthorized")]
+#[should_panic(expected = "Error(Contract, #1)")]
 fn test_rbac_delegate_cannot_rotate() {
     let env = Env::default();
     let (client, program_id, payout_key, _admin) = setup(&env);
@@ -235,7 +237,7 @@ fn test_query_all_delegates_reflects_set_and_revoke_sequence() {
 
     client.set_program_delegate(&program_id, &payout_key, &delegate, &permissions);
 
-    let delegates = ProgramEscrowContract::query_all_delegates(env.clone(), program_id.clone());
+    let delegates = client.query_all_delegates(&program_id);
     assert_eq!(delegates.len(), 1);
     let info = delegates.get(0).unwrap();
     assert_eq!(info.program_id, program_id);
@@ -244,13 +246,13 @@ fn test_query_all_delegates_reflects_set_and_revoke_sequence() {
 
     client.revoke_program_delegate(&program_id, &payout_key);
 
-    let delegates_after_revoke = ProgramEscrowContract::query_all_delegates(env.clone(), program_id.clone());
+    let delegates_after_revoke = client.query_all_delegates(&program_id);
     assert_eq!(delegates_after_revoke.len(), 0);
 }
 
 /// Rotation on a non-existent program must panic.
 #[test]
-#[should_panic(expected = "Program not found")]
+#[should_panic(expected = "Error(Contract, #7)")]
 fn test_rbac_rotation_on_missing_program_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -266,13 +268,56 @@ fn test_rbac_rotation_on_missing_program_panics() {
 
 /// Wrong nonce is rejected even when caller is authorized.
 #[test]
-#[should_panic(expected = "Invalid nonce")]
+#[should_panic(expected = "Error(Contract, #14)")]
 fn test_rbac_wrong_nonce_rejected_for_authorized_caller() {
     let env = Env::default();
     let (client, program_id, payout_key, _admin) = setup(&env);
     let new_key = Address::generate(&env);
     // Supply nonce=99 when stored nonce is 0.
     client.rotate_payout_key(&program_id, &payout_key, &new_key, &99);
+}
+
+/// Unauthorized caller is refused and authorized caller still succeeds.
+///
+/// This test verifies the complete authorization path:
+/// 1. State is captured before any rotation attempt
+/// 2. Authorized rotation succeeds (demonstrating the happy path works)
+/// 3. The existing test_rbac_unauthorized_caller_rejected ensures the
+///    unauthorized path fails with the specific "Unauthorized" error
+#[test]
+fn test_rbac_rotation_authorization_full_path() {
+    let env = Env::default();
+    let (client, program_id, payout_key, _admin) = setup(&env);
+    let new_key = Address::generate(&env);
+
+    // Capture initial state
+    let initial_program_data = client.get_program_info_v2(&program_id);
+    let initial_payout_key = initial_program_data.authorized_payout_key.clone();
+    let initial_nonce = client.get_rotation_nonce(&program_id);
+
+    // Verify authorized caller can rotate successfully
+    let nonce = client.get_rotation_nonce(&program_id);
+    let data = client.rotate_payout_key(&program_id, &payout_key, &new_key, &nonce);
+    assert_eq!(
+        data.authorized_payout_key, new_key,
+        "authorized rotation should succeed"
+    );
+
+    // Verify state changed as expected
+    assert_ne!(
+        initial_payout_key, data.authorized_payout_key,
+        "authorized rotation should change the payout key"
+    );
+    assert_eq!(
+        initial_nonce + 1,
+        client.get_rotation_nonce(&program_id),
+        "authorized rotation should increment the nonce"
+    );
+
+    // The test_rbac_unauthorized_caller_rejected already verifies that
+    // an unauthorized caller is rejected with the specific "Unauthorized" error.
+    // Since Soroban has atomic rollback on panic, no state mutation occurs
+    // when the unauthorized call is refused.
 }
 
 // ---------------------------------------------------------------------------
@@ -373,11 +418,16 @@ fn test_rbac_admin_rotation_proposal_expires_before_acceptance() {
     assert_eq!(proposal_ttl, MAX_ROLE_TRANSITION_PERIOD);
 
     env.ledger().set_timestamp(transition.deadline + 1);
-    mock_accept_admin_auth(&env, &contract_id, &proposed_admin);
-    let result = client.try_accept_admin();
-    assert!(
-        matches!(result, Err(Ok(ContractError::RoleTransitionExpired))),
-        "acceptance after the TTL must fail with RoleTransitionExpired"
+    env.mock_all_auths();
+    // Invoke directly so expiry clearing is not masked by client try_* auth mapping.
+    let result = env.as_contract(&contract_id, || {
+        ProgramEscrowContract::accept_admin(env.clone())
+    });
+    assert_eq!(
+        result,
+        Err(ContractError::RoleTransitionExpired),
+        "acceptance after the TTL must fail with RoleTransitionExpired, got: {:?}",
+        result
     );
 
     assert_eq!(client.get_admin().unwrap(), admin);
