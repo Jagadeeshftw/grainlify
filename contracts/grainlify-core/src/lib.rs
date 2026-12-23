@@ -1094,7 +1094,7 @@ impl GrainlifyContract {
     /// One-time initialization: set the admin and initial version. Requires `admin` auth.
     pub fn init_admin(env: Env, admin: Address) {
         if env.storage().instance().has(&DataKey::Version) {
-            panic!("{}", ContractError::AlreadyInitialized as u32);
+            panic_with_error!(&env, ContractError::AlreadyInitialized);
         }
         admin.require_auth();
         env.storage().instance().set(&DataKey::Admin, &admin);
@@ -1104,7 +1104,8 @@ impl GrainlifyContract {
             .instance()
             .set(&DataKey::LivenessSchemaVersion, &LIVENESS_SCHEMA_VERSION);
 
-        Self::emit_build_info_event(&env, symbol_short!("adm_init"), Some(admin), 0, 0);
+        Self::emit_build_info_event(&env, symbol_short!("adm_init"), Some(admin.clone()), 0, 0);
+        monitoring::track_operation(&env, symbol_short!("init"), admin, true);
     }
 
     // ========================================================================
@@ -1186,7 +1187,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         let _ = new_wasm_hash;
         panic!("Direct upgrades disabled: use propose_upgrade and execute_upgrade");
@@ -1486,7 +1487,7 @@ impl GrainlifyContract {
     pub fn require_min_version(env: Env, min_numeric: u32) {
         let cur = Self::get_version_numeric_encoded(env.clone());
         if cur == 0 {
-            panic!("{}", ContractError::NotInitialized as u32);
+            panic_with_error!(&env, ContractError::NotInitialized);
         }
         if cur < min_numeric {
             panic!("version_too_low");
@@ -1882,6 +1883,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::ConfigSnapshot(snapshot_id))
+            .unwrap_or_else(|| panic_with_error!(env, ContractError::SnapshotPruned));
             .unwrap_or_else(|| panic_with_error!(env, &ContractError::SnapshotPruned));
 
         let current_admin: Option<Address> = env.storage().instance().get(&DataKey::Admin);
@@ -2374,7 +2376,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         Self::require_not_read_only(&env);
         let ts = env.ledger().timestamp();
@@ -2438,7 +2440,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         env.storage()
             .instance()
@@ -2463,6 +2465,8 @@ impl GrainlifyContract {
         MultiSig::init(&env, signers, threshold);
         env.storage().instance().set(&DataKey::Version, &VERSION);
         env.storage().instance().set(&DataKey::ReadOnlyMode, &false);
+        // Multisig `init` has no single authenticated admin caller, so it does
+        // not call `monitoring::track_operation` (unlike the admin-based init paths).
         Self::emit_build_info_event(
             &env,
             symbol_short!("msig_init"),
@@ -2485,7 +2489,8 @@ impl GrainlifyContract {
         env.storage()
             .instance()
             .set(&DataKey::NetworkId, &network_id);
-        Self::emit_build_info_event(&env, symbol_short!("net_init"), Some(admin), 0, 0);
+        Self::emit_build_info_event(&env, symbol_short!("net_init"), Some(admin.clone()), 0, 0);
+        monitoring::track_operation(&env, symbol_short!("init"), admin, true);
     }
 
     /// Initialize with governance configuration.
@@ -2497,7 +2502,10 @@ impl GrainlifyContract {
         if config.quorum_percentage == 0 || config.quorum_percentage > 10000 {
             panic!("Invalid quorum percentage");
         }
-        if config.approval_threshold < 5000 || config.approval_threshold > 10000 {
+        if config.approval_threshold < 5000 {
+            panic!("Approval threshold too low");
+        }
+        if config.approval_threshold > 10000 {
             panic!("Invalid approval threshold");
         }
         env.storage().instance().set(&DataKey::Admin, &admin);
@@ -2509,7 +2517,8 @@ impl GrainlifyContract {
         env.storage()
             .instance()
             .set(&governance::PROPOSAL_COUNT, &0u32);
-        Self::emit_build_info_event(&env, symbol_short!("gov_init"), Some(admin), 0, 0);
+        Self::emit_build_info_event(&env, symbol_short!("gov_init"), Some(admin.clone()), 0, 0);
+        monitoring::track_operation(&env, symbol_short!("init"), admin, true);
     }
 
     // ========================================================================
@@ -2533,6 +2542,9 @@ impl GrainlifyContract {
 
     /// Approve a pending upgrade proposal. Starts the timelock when threshold is met.
     pub fn approve_upgrade(env: Env, proposal_id: u64, signer: Address) {
+        if MultiSig::is_contract_paused(&env) {
+            panic!("Contract is paused");
+        }
         MultiSig::approve(&env, proposal_id, signer);
         // Start timelock if threshold is now met and not already started
         if MultiSig::can_execute(&env, proposal_id)
@@ -2636,7 +2648,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         Self::require_not_read_only(&env);
         let commitment = MigrationCommitment {
@@ -2735,7 +2747,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         Self::require_not_read_only(&env);
 
@@ -2753,10 +2765,10 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::MigrationCommitment(target_version))
-            .unwrap_or_else(|| panic!("{}", ContractError::MigrationCommitmentNotFound as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::MigrationCommitmentNotFound));
 
         if commitment.hash != migration_hash {
-            panic!("{}", ContractError::MigrationHashMismatch as u32);
+            panic_with_error!(&env, ContractError::MigrationHashMismatch);
         }
 
         let current_version: u32 = env.storage().instance().get(&DataKey::Version).unwrap_or(1);

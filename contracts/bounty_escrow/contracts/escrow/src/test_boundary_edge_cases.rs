@@ -535,11 +535,9 @@ fn test_partial_refund_exceeding_remaining_is_rejected() {
     assert_balance_invariant(&client, bounty_id, total);
 }
 
-/// `RefundMode::Full` always transitions to `Refunded` regardless of the
-/// approved amount, because the mode flag overrides the amount comparison.
+/// `RefundMode::Full` always refunds the entire remaining balance and transitions
+/// to `Refunded` with `remaining_amount == 0`, regardless of the approved amount.
 #[test]
-// TODO(ci): re-enable — refund in Full mode traps with Error(WasmVm, InvalidAction)
-#[ignore]
 fn test_full_mode_refund_always_transitions_to_refunded() {
     let e = Env::default();
     e.mock_all_auths();
@@ -550,6 +548,7 @@ fn test_full_mode_refund_always_transitions_to_refunded() {
     let token = e
         .register_stellar_asset_contract_v2(admin.clone())
         .address();
+    let token_client = token::Client::new(&e, &token);
     token::StellarAssetClient::new(&e, &token).mint(&depositor, &1_000_000i128);
     client.init(&admin, &token);
 
@@ -558,14 +557,89 @@ fn test_full_mode_refund_always_transitions_to_refunded() {
     let deadline = e.ledger().timestamp() + 100_000;
     client.lock_funds(&depositor, &bounty_id, &total, &deadline);
 
-    // Approve with Full mode and only 200 amount
+    // Approve with Full mode and only 200 amount — Full mode must refund the entire 400.
     client.approve_refund(&bounty_id, &200i128, &depositor, &RefundMode::Full);
     client.refund(&bounty_id);
 
+    let info = client.get_escrow_info(&bounty_id);
     assert_eq!(
-        client.get_escrow_info(&bounty_id).status,
+        info.status,
         EscrowStatus::Refunded,
         "RefundMode::Full must always yield Refunded regardless of amount"
+    );
+    assert_eq!(
+        info.remaining_amount, 0,
+        "RefundMode::Full must leave remaining_amount == 0"
+    );
+    assert_eq!(
+        token_client.balance(&depositor),
+        1_000_000i128,
+        "depositor must receive the entire remaining balance"
+    );
+}
+
+/// Anonymous escrow twin: `RefundMode::Full` via `refund_resolved` must also
+/// refund the entire remaining balance and leave `remaining_amount == 0`.
+#[test]
+fn test_full_mode_refund_anonymous_escrow_always_transitions_to_refunded() {
+    let e = Env::default();
+    e.mock_all_auths();
+    let admin = Address::generate(&e);
+    let depositor = Address::generate(&e);
+    let resolver = Address::generate(&e);
+    let recipient = Address::generate(&e);
+    let contract_id = e.register_contract(None, BountyEscrowContract);
+    let client = BountyEscrowContractClient::new(&e, &contract_id);
+    let token = e
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    let token_client = token::Client::new(&e, &token);
+    token::StellarAssetClient::new(&e, &token).mint(&depositor, &1_000_000i128);
+    client.init(&admin, &token);
+    client.set_anonymous_resolver(&Some(resolver));
+
+    let bounty_id = 5002u64;
+    let total = 400i128;
+    let deadline = e.ledger().timestamp() + 100_000;
+    let commitment = soroban_sdk::BytesN::from_array(&e, &[7u8; 32]);
+    client.lock_funds_anonymous(&depositor, &commitment, &bounty_id, &total, &deadline);
+
+    // Seed a Full-mode refund approval with a smaller amount (200 < 400).
+    e.as_contract(&contract_id, || {
+        let approval = crate::RefundApproval {
+            bounty_id,
+            amount: 200i128,
+            recipient: recipient.clone(),
+            mode: RefundMode::Full,
+            approved_by: admin.clone(),
+            approved_at: e.ledger().timestamp(),
+        };
+        e.storage()
+            .persistent()
+            .set(&crate::DataKey::RefundApproval(bounty_id), &approval);
+    });
+
+    client.refund_resolved(&bounty_id, &recipient);
+
+    let anon: crate::AnonymousEscrow = e.as_contract(&contract_id, || {
+        e.storage()
+            .persistent()
+            .get(&crate::DataKey::EscrowAnon(bounty_id))
+            .unwrap()
+    });
+    assert_eq!(
+        anon.status,
+        EscrowStatus::Refunded,
+        "anonymous RefundMode::Full must yield Refunded"
+    );
+    assert_eq!(
+        anon.remaining_amount, 0,
+        "anonymous RefundMode::Full must leave remaining_amount == 0"
+    );
+    assert_eq!(
+        token_client.balance(&recipient),
+        total,
+        "recipient must receive the entire remaining balance"
     );
 }
 

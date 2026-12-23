@@ -89,9 +89,9 @@ pub fn set_admin(env: &Env, admin: Address) {
     env.storage().instance().set(&AntiAbuseKey::Admin, &admin);
 }
 
-pub fn check_rate_limit(env: &Env, address: Address) {
+pub fn check_rate_limit(env: &Env, address: Address) -> Result<(), crate::Error> {
     if is_whitelisted(env, address.clone()) {
-        return;
+        return Ok(());
     }
 
     let config = get_config(env);
@@ -115,11 +115,7 @@ pub fn check_rate_limit(env: &Env, address: Address) {
                 .last_operation_timestamp
                 .saturating_add(config.cooldown_period)
     {
-        env.events().publish(
-            (symbol_short!("abuse"), symbol_short!("cooldown")),
-            (address.clone(), now),
-        );
-        panic!("Operation in cooldown period");
+        return Err(crate::Error::CooldownActive);
     }
 
     // 2. Window check
@@ -134,11 +130,7 @@ pub fn check_rate_limit(env: &Env, address: Address) {
     } else {
         // Same window
         if state.operation_count >= config.max_operations {
-            env.events().publish(
-                (symbol_short!("abuse"), symbol_short!("limit")),
-                (address.clone(), now),
-            );
-            panic!("Rate limit exceeded");
+            return Err(crate::Error::RateLimited);
         }
         state.operation_count += 1;
     }
@@ -148,4 +140,5 @@ pub fn check_rate_limit(env: &Env, address: Address) {
 
     // Extend TTL for state (approx 1 day)
     env.storage().persistent().extend_ttl(&key, 17280, 17280);
+    Ok(())
 }

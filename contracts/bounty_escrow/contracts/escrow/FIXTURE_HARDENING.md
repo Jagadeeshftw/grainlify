@@ -100,7 +100,7 @@ which in turn guarantees deterministic storage writes and gas consumption.
 
 ### 3.2 Gas Measurement Stability
 
-When running `cargo test gas_profile -- --nocapture`, the printed CPU and memory
+When running `cargo test gas_profile -- --ignored --nocapture`, the printed CPU and memory
 numbers are:
 - **Deterministic per binary build** — same binary, same numbers, every time
 - **Isolated** — `env.budget().reset_unlimited()` is called before each measurement
@@ -235,10 +235,11 @@ cd contracts/bounty_escrow/contracts/escrow
 cargo test test_gas_budget -- --nocapture
 
 # Run all gas profiling tests (prints Markdown tables)
-cargo test gas_profile -- --nocapture --test-threads=1
+# The profiler tests are #[ignore], so --ignored is required.
+cargo test gas_profile -- --ignored --nocapture --test-threads=1
 
 # Run the consolidated scaling summary
-cargo test gas_profile_scaling_summary -- --nocapture
+cargo test gas_profile_scaling_summary -- --ignored --nocapture
 
 # Run all escrow tests (full regression suite)
 cargo test --lib

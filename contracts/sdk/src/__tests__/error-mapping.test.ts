@@ -73,8 +73,8 @@ function readRustErrorConstants(relativePath: string): number[] {
 // this regression guard tracks only the on-chain contract's canonical values.
 const BOUNTY_ESCROW_DISCRIMINANTS: number[] = [
   1, 2, 6, 7, 13, 14, 16, 18, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32, 34, 35,
-  36, 37, 39, 40, 41, 43, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 201,
-  202, 203,
+  36, 37, 39, 40, 41, 43, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 67,
+  68, 69, 70, 71, 72, 201, 202, 203,
 ];
 
 /** contracts/grainlify-core/src/governance.rs — Error enum */
@@ -429,6 +429,7 @@ describe("Enum size regression guards", () => {
   it("ContractErrorCode has the expected number of values", () => {
     const count = Object.keys(ContractErrorCode).length;
     // Update this if the unified registry gains or removes codes.
+    expect(count).toBe(121);
     expect(count).toBe(103);
   });
 

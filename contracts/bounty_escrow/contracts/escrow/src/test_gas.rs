@@ -18,16 +18,21 @@
 ///
 /// ## Running the Profiler
 ///
+/// The profiler tests are `#[ignore]` so they do not slow or destabilise
+/// the default test run. Run them explicitly with `--ignored`:
+///
 /// ```bash
+/// cd contracts/bounty_escrow
+///
 /// # Run ALL profiling tests with output visible (required for table rows)
-/// cargo test gas_profile -- --nocapture --test-threads=1
+/// cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1
 ///
 /// # Run a single flow
-/// cargo test gas_profile::lock -- --nocapture
-/// cargo test gas_profile::batch -- --nocapture
+/// cargo test -p bounty-escrow gas_profile::lock -- --ignored --nocapture --test-threads=1
+/// cargo test -p bounty-escrow gas_profile::batch -- --ignored --nocapture --test-threads=1
 ///
 /// # Run the full consolidated report table
-/// cargo test gas_profile_scaling_summary -- --nocapture
+/// cargo test -p bounty-escrow gas_profile_scaling_summary -- --ignored --nocapture
 /// ```
 ///
 /// Each test prints a Markdown table row. The `gas_profile_scaling_summary` test
@@ -69,15 +74,17 @@
 /// ## Running the profiler
 ///
 /// ```bash
+/// cd contracts/bounty_escrow
+///
 /// # Run ALL profiling tests with output visible (required for table rows)
-/// cargo test gas_profile -- --nocapture --test-threads=1
+/// cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1
 ///
 /// # Run a single flow
-/// cargo test gas_profile::lock -- --nocapture
-/// cargo test gas_profile::batch -- --nocapture
+/// cargo test -p bounty-escrow gas_profile::lock -- --ignored --nocapture --test-threads=1
+/// cargo test -p bounty-escrow gas_profile::batch -- --ignored --nocapture --test-threads=1
 ///
 /// # Run the full consolidated report table
-/// cargo test gas_profile_scaling_summary -- --nocapture
+/// cargo test -p bounty-escrow gas_profile_scaling_summary -- --ignored --nocapture
 /// ```
 ///
 /// Each test prints a Markdown table row. The `gas_profile_scaling_summary` test
@@ -91,14 +98,17 @@
 /// on the same binary always produces identical values.
 #[cfg(test)]
 mod gas_profile {
+    extern crate std;
+    use std::println;
+
     use soroban_sdk::{
-        testutils::{Address as _, Ledger},
+        testutils::{Address as _, Ledger, LedgerInfo},
         token, Address, Env, Vec,
     };
 
     use crate::{
-        BountyEscrowContract, BountyEscrowContractClient, EscrowStatus, LockFundsItem, RefundMode,
-        ReleaseFundsItem,
+        BountyEscrowContract, BountyEscrowContractClient, DisputeOutcome, DisputeReason,
+        EscrowStatus, LockFundsItem, RefundMode, ReleaseFundsItem,
     };
 
     // =========================================================================
@@ -176,7 +186,9 @@ mod gas_profile {
             let depositor = Address::generate(&env);
             let contributor = Address::generate(&env);
 
-            let token_id = env.register_stellar_asset_contract_v2(admin.clone());
+            let token_id = env
+                .register_stellar_asset_contract_v2(admin.clone())
+                .address();
             let token_sac = token::StellarAssetClient::new(&env, &token_id);
 
             let contract_id = env.register_contract(None, BountyEscrowContract);
@@ -248,6 +260,7 @@ mod gas_profile {
     /// - Event emission
     ///
     /// Cost is amortized across all contract operations but important for total cost accounting.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_init() {
         let env = Env::default();
@@ -255,7 +268,9 @@ mod gas_profile {
         env.budget().reset_unlimited();
 
         let admin = Address::generate(&env);
-        let token_id = env.register_stellar_asset_contract_v2(admin.clone());
+        let token_id = env
+            .register_stellar_asset_contract_v2(admin.clone())
+            .address();
         let cid = env.register_contract(None, BountyEscrowContract);
         let cli = BountyEscrowContractClient::new(&env, &cid);
 
@@ -279,6 +294,7 @@ mod gas_profile {
     /// - Index initialization and append (1 item)
     ///
     /// This is the baseline for locking cost. Higher batches add incrementally.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_lock_first_bounty() {
         let s = Setup::new();
@@ -295,6 +311,7 @@ mod gas_profile {
     ///
     /// Index lookup and append are O(n) in this naive implementation.
     /// 10th bounty shows the scaling behavior with index length = 9.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_lock_tenth_bounty() {
         let s = Setup::new();
@@ -315,6 +332,7 @@ mod gas_profile {
     /// - Fee calculation with ceiling division
     /// - Amount validation and storage
     /// - Should show minimal delta vs. small amounts (amount is just a number)
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_lock_large_amount() {
         let s = Setup::new();
@@ -339,6 +357,7 @@ mod gas_profile {
     /// - Status transition validation
     ///
     /// Admin authorization is not included (mocked globally).
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_release_happy_path() {
         let s = Setup::new();
@@ -362,6 +381,7 @@ mod gas_profile {
     /// - Refund history Vec append (1 entry)
     /// - Token transfer of partial amount
     /// - Status remains Locked (not Released yet)
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_partial_release_first_tranche() {
         let s = Setup::new();
@@ -382,6 +402,7 @@ mod gas_profile {
     /// - Same as first tranche, but status changes to Released (final completion)
     /// - Refund history Vec append (2nd entry)
     /// - Cost should be similar (amount size doesn't dominate)
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_partial_release_final_tranche() {
         let s = Setup::new();
@@ -410,6 +431,7 @@ mod gas_profile {
     /// - Refund history recording
     ///
     /// No authorization check needed; only time-based validation.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_refund_after_deadline() {
         let s = Setup::new();
@@ -433,6 +455,7 @@ mod gas_profile {
     /// - Token transfer (same amount as locked)
     ///
     /// Pre-approval is already stored; this measures only the execution path.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_refund_admin_approved_full() {
         let s = Setup::new();
@@ -458,6 +481,7 @@ mod gas_profile {
     /// - Remaining amount updated (1000 → 600)
     /// - Status remains Locked (not fully refunded)
     /// - Token transfer of partial amount only
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_refund_admin_approved_partial() {
         let s = Setup::new();
@@ -484,20 +508,20 @@ mod gas_profile {
     /// - Event emission
     ///
     /// Granular pause allows selective operation blocking.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_pause_single_operation() {
         let s = Setup::new();
         s.env.budget().reset_unlimited();
         print_header();
         let d = measure(&s.env, || {
-            s.client
-                .set_paused(&Some(true), &None, &None, &None)
-                .unwrap();
+            s.client.set_paused(&Some(true), &None, &None, &None);
         });
         print_row("set_paused (lock=true)", d.cpu, d.mem);
         assert!(d.cpu > 0);
     }
 
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_pause_all_operations() {
         let s = Setup::new();
@@ -505,25 +529,23 @@ mod gas_profile {
         print_header();
         let d = measure(&s.env, || {
             s.client
-                .set_paused(&Some(true), &Some(true), &Some(true), &None)
-                .unwrap();
+                .set_paused(&Some(true), &Some(true), &Some(true), &None);
         });
         print_row("set_paused (lock+release+refund=true)", d.cpu, d.mem);
         assert!(d.cpu > 0);
     }
 
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_unpause_all_operations() {
         let s = Setup::new();
         s.client
-            .set_paused(&Some(true), &Some(true), &Some(true), &None)
-            .unwrap();
+            .set_paused(&Some(true), &Some(true), &Some(true), &None);
         s.env.budget().reset_unlimited();
         print_header();
         let d = measure(&s.env, || {
             s.client
-                .set_paused(&Some(false), &Some(false), &Some(false), &None)
-                .unwrap();
+                .set_paused(&Some(false), &Some(false), &Some(false), &None);
         });
         print_row("set_paused (all=false, full unpause)", d.cpu, d.mem);
         assert!(d.cpu > 0);
@@ -533,6 +555,7 @@ mod gas_profile {
     // 7. CLAIM FLOW (authorize_claim → claim → cancel)
     // =========================================================================
 
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_authorize_claim() {
         let s = Setup::new();
@@ -542,19 +565,22 @@ mod gas_profile {
         s.env.budget().reset_unlimited();
         print_header();
         let d = measure(&s.env, || {
-            s.client.authorize_claim(&1, &s.contributor.clone());
+            s.client
+                .authorize_claim(&1, &s.contributor.clone(), &DisputeReason::Other);
         });
         print_row("authorize_claim", d.cpu, d.mem);
         assert!(d.cpu > 0);
     }
 
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_claim_execute() {
         let s = Setup::new();
         s.mint(&s.depositor.clone(), 1_000);
         s.lock(1, 1_000);
         s.client.set_claim_window(&86_400);
-        s.client.authorize_claim(&1, &s.contributor.clone());
+        s.client
+            .authorize_claim(&1, &s.contributor.clone(), &DisputeReason::Other);
         s.env.budget().reset_unlimited();
         print_header();
         let d = measure(&s.env, || {
@@ -564,17 +590,20 @@ mod gas_profile {
         assert!(d.cpu > 0);
     }
 
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_cancel_pending_claim() {
         let s = Setup::new();
         s.mint(&s.depositor.clone(), 1_000);
         s.lock(1, 1_000);
         s.client.set_claim_window(&86_400);
-        s.client.authorize_claim(&1, &s.contributor.clone());
+        s.client
+            .authorize_claim(&1, &s.contributor.clone(), &DisputeReason::Other);
         s.env.budget().reset_unlimited();
         print_header();
         let d = measure(&s.env, || {
-            s.client.cancel_pending_claim(&1);
+            s.client
+                .cancel_pending_claim(&1, &DisputeOutcome::CancelledByAdmin);
         });
         print_row("cancel_pending_claim", d.cpu, d.mem);
         assert!(d.cpu > 0);
@@ -612,6 +641,7 @@ mod gas_profile {
     /// Baseline: batch_lock with n=1 (equivalent to single lock).
     ///
     /// Establishes the minimum batch overhead for comparison with single operations.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_batch_lock_n1() {
         let s = Setup::new();
@@ -627,6 +657,7 @@ mod gas_profile {
     /// - Sorting: O(n log n) but minimal for n=5
     /// - Per-item fees: Each item pays lock fee (10k stroops default = ~0 bp)
     /// - Index appending: 5 entries added
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_batch_lock_n5() {
         let s = Setup::new();
@@ -640,6 +671,7 @@ mod gas_profile {
     ///
     /// Larger batches show quadratic growth in sorting cost but demonstrate
     /// efficiency gain vs. 10 separate lock_funds calls.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_batch_lock_n10() {
         let s = Setup::new();
@@ -653,6 +685,7 @@ mod gas_profile {
     ///
     /// Maximum allowed batch size. Demonstrates the cumulative cost of the largest
     /// batch permitted by contract policy. Useful for dimension planning in off-chain systems.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_batch_lock_n20() {
         // n=20 is MAX_BATCH_SIZE for this contract
@@ -702,6 +735,7 @@ mod gas_profile {
     /// Batch release with n=1 (baseline for batch overhead).
     ///
     /// Measures single release performance through the batch interface.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_batch_release_n1() {
         let s = Setup::new();
@@ -715,6 +749,7 @@ mod gas_profile {
     /// Batch release n=5.
     ///
     /// Mid-range batch size showing linear scaling with number of releases.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_batch_release_n5() {
         let s = Setup::new();
@@ -726,6 +761,7 @@ mod gas_profile {
     }
 
     /// Batch release n=10 (half MAX_BATCH_SIZE).
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_batch_release_n10() {
         let s = Setup::new();
@@ -739,6 +775,7 @@ mod gas_profile {
     /// Batch release n=20 (MAX_BATCH_SIZE).
     ///
     /// Demonstrates worst-case batched release providing upper-bound cost.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_batch_release_n20() {
         let s = Setup::new();
@@ -761,6 +798,7 @@ mod gas_profile {
     /// - Event publishing (if any)
     ///
     /// Read-only operation; does not trigger TTL extension.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_get_escrow_info() {
         let s = Setup::new();
@@ -775,6 +813,7 @@ mod gas_profile {
         assert!(d.cpu > 0);
     }
 
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_get_aggregate_stats_10() {
         let s = Setup::new();
@@ -791,6 +830,7 @@ mod gas_profile {
         assert!(d.cpu > 0);
     }
 
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_query_by_status_10() {
         let s = Setup::new();
@@ -808,6 +848,7 @@ mod gas_profile {
         assert!(d.cpu > 0);
     }
 
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_get_refund_eligibility() {
         let s = Setup::new();
@@ -832,6 +873,7 @@ mod gas_profile {
     /// - lock_funds: ~1200 CPU (baseline)
     /// - release_funds: ~900 CPU
     /// - Total: Cost of complete bounty resolution
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_lifecycle_lock_release() {
         let s = Setup::new();
@@ -851,6 +893,7 @@ mod gas_profile {
         assert!(lock_d.cpu + release_d.cpu > 0);
     }
 
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_lifecycle_lock_refund() {
         let s = Setup::new();
@@ -874,6 +917,7 @@ mod gas_profile {
         assert!(lock_d.cpu + refund_d.cpu > 0);
     }
 
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_lifecycle_lock_authorize_claim_claim() {
         let s = Setup::new();
@@ -883,7 +927,8 @@ mod gas_profile {
         s.client.set_claim_window(&86_400);
         s.env.budget().reset_unlimited();
         let auth_d = measure(&s.env, || {
-            s.client.authorize_claim(&1, &s.contributor.clone());
+            s.client
+                .authorize_claim(&1, &s.contributor.clone(), &DisputeReason::Other);
         });
         s.env.budget().reset_unlimited();
         let claim_d = measure(&s.env, || {
@@ -914,7 +959,6 @@ mod gas_profile {
     ///
     /// Infrequent operation (typically set once per deployment).
 
-
     /// Adds a depositor to the whitelist (bypasses anti-abuse rate limiting).
     ///
     /// Measures:
@@ -923,6 +967,7 @@ mod gas_profile {
     /// - TTL extension for whitelist entry
     ///
     /// Called frequently during setup for bulk operations testing.
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_set_whitelist() {
         let s = Setup::new();
@@ -944,6 +989,7 @@ mod gas_profile {
     // Copy the output directly into GAS_COST_REPORT.md
     // =========================================================================
 
+    #[ignore = "gas profiler (opt-in): run with `cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1`"]
     #[test]
     fn gas_profile_scaling_summary() {
         println!();
@@ -1032,7 +1078,9 @@ mod gas_profile {
             env.mock_all_auths();
             env.budget().reset_unlimited();
             let admin = Address::generate(&env);
-            let token_id = env.register_stellar_asset_contract_v2(admin.clone());
+            let token_id = env
+                .register_stellar_asset_contract_v2(admin.clone())
+                .address();
             let cid = env.register_contract(None, BountyEscrowContract);
             let cli = BountyEscrowContractClient::new(&env, &cid);
             let d = measure(&env, || {
@@ -1096,8 +1144,7 @@ mod gas_profile {
             s.env.budget().reset_unlimited();
             let d = measure(&s.env, || {
                 s.client
-                    .set_paused(&Some(true), &Some(true), &Some(true), &None)
-                    .unwrap();
+                    .set_paused(&Some(true), &Some(true), &Some(true), &None);
             });
             row!("set_paused (all=true)", d.cpu, d.mem);
         }
@@ -1110,7 +1157,8 @@ mod gas_profile {
             s.client.set_claim_window(&86_400);
             s.env.budget().reset_unlimited();
             let d = measure(&s.env, || {
-                s.client.authorize_claim(&1, &s.contributor.clone());
+                s.client
+                    .authorize_claim(&1, &s.contributor.clone(), &DisputeReason::Other);
             });
             row!("authorize_claim", d.cpu, d.mem);
         }
@@ -1121,7 +1169,8 @@ mod gas_profile {
             s.mint(&s.depositor.clone(), 1_000);
             s.lock(1, 1_000);
             s.client.set_claim_window(&86_400);
-            s.client.authorize_claim(&1, &s.contributor.clone());
+            s.client
+                .authorize_claim(&1, &s.contributor.clone(), &DisputeReason::Other);
             s.env.budget().reset_unlimited();
             let d = measure(&s.env, || {
                 s.client.claim(&1);

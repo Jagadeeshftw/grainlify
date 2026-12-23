@@ -144,7 +144,7 @@ mod mock_escrow {
                     continue; // missing records are skipped
                 }
                 result.push_back(EscrowWithId {
-                    bounty_id: id,
+                    bounty_id: id as u64,
                     escrow: Escrow {
                         depositor: _depositor.clone(),
                         amount: 1000 + id as i128,
@@ -170,7 +170,7 @@ mod mock_escrow {
                     continue;
                 }
                 result.push_back(EscrowWithId {
-                    bounty_id: id,
+                    bounty_id: id as u64,
                     escrow: Escrow {
                         depositor: beneficiary.clone(),
                         amount: 2000 + id as i128,

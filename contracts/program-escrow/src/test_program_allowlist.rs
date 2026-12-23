@@ -239,11 +239,11 @@ fn test_multi_tenant_no_cross_program_balance_or_analytics() {
 
     let program_id_a = String::from_str(&env, "prog-isolation-a");
     client_a.init_program(&program_id_a, &admin_a, &token_id, &creator, &None, &None);
-    client_a.publish_program(program_id_a.clone(), admin_a.clone());
+    client_a.publish_program(&program_id_a, &admin_a);
 
     let program_id_b = String::from_str(&env, "prog-isolation-b");
     client_b.init_program(&program_id_b, &admin_b, &token_id, &creator, &None, &None);
-    client_b.publish_program(program_id_b.clone(), admin_b.clone());
+    client_b.publish_program(&program_id_b, &admin_b);
 
     token_sac.mint(&client_a.address, &500_000);
     token_sac.mint(&client_b.address, &300_000);

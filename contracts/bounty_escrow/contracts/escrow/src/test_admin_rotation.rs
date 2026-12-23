@@ -14,11 +14,14 @@
 //! - Replacement via cancel-then-repropose
 //! - Concurrent caller rejection
 
+extern crate std;
+
 use super::*;
 use soroban_sdk::{
-    testutils::{Address as _, Events, Ledger},
-    Address, Env, IntoVal, Symbol,
+    testutils::{Address as _, Events, Ledger, MockAuth, MockAuthInvoke},
+    Address, Env, IntoVal, InvokeError, Symbol,
 };
+use std::vec::Vec;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // HELPERS
@@ -55,9 +58,9 @@ fn find_last_event_data(env: &Env, topic: Symbol) -> Option<soroban_sdk::Val> {
     found
 }
 
-fn assert_single_authority(env: &Env, client: &BountyEscrowContractClient, expected_admin: &Address) {
+fn assert_single_authority(env: &Env, client: &BountyEscrowContractClient<'_>, expected_admin: &Address) {
     let admin = client.get_admin();
-    assert_eq!(admin, Some(expected_admin.clone()), "exactly one active admin must exist");
+    assert_eq!(admin, Some(Address::clone(expected_admin)), "exactly one active admin must exist");
 
     let pending = client.get_pending_admin();
     if let Some(ref p) = pending {
@@ -67,8 +70,8 @@ fn assert_single_authority(env: &Env, client: &BountyEscrowContractClient, expec
     let status = client.get_admin_rotation_status();
     match status {
         Some(s) => {
-            assert_eq!(s.current_admin, expected_admin.clone(), "status.current_admin must match active");
-            assert_ne!(s.pending_admin, expected_admin.clone(), "pending must differ from active");
+            assert_eq!(s.current_admin, Address::clone(expected_admin), "status.current_admin must match active");
+            assert_ne!(s.pending_admin, Address::clone(expected_admin), "pending must differ from active");
         }
         None => {
             assert!(pending.is_none(), "pending admin must be None when status is None");
@@ -76,7 +79,7 @@ fn assert_single_authority(env: &Env, client: &BountyEscrowContractClient, expec
     }
 }
 
-fn assert_no_pending_state(client: &BountyEscrowContractClient) {
+fn assert_no_pending_state(client: &BountyEscrowContractClient<'_>) {
     assert_eq!(client.get_pending_admin(), None);
     assert_eq!(client.get_admin_rotation_timelock(), None);
     assert_eq!(client.get_admin_rotation_status(), None);
@@ -154,7 +157,6 @@ fn test_propose_admin_rotation_uses_configured_timelock() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #7)")]
 fn test_propose_admin_rotation_unauthorized() {
     let env = Env::default();
 
@@ -168,8 +170,20 @@ fn test_propose_admin_rotation_unauthorized() {
 
     client.init(&admin, &token);
 
-    env.mock_auths(&[&attacker]);
-    client.propose_admin_rotation(&new_admin);
+    env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "propose_admin_rotation",
+            args: (new_admin.clone(),).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    let result = client.try_propose_admin_rotation(&new_admin);
+    assert_eq!(result, Err(Err(InvokeError::Abort)));
+
+    assert_eq!(client.get_admin(), Some(admin));
+    assert_no_pending_state(&client);
 }
 
 #[test]
@@ -304,17 +318,33 @@ fn test_accept_admin_rotation_requires_pending_admin_auth() {
 
     client.init(&admin, &token);
 
-    env.mock_auths(&[&admin]);
+    env.mock_auths(&[MockAuth {
+        address: &admin,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "propose_admin_rotation",
+            args: (new_admin.clone(),).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
     let execute_after = client.propose_admin_rotation(&new_admin);
 
     env.ledger().set_timestamp(execute_after + 1);
 
-    env.mock_auths(&[&attacker]);
+    env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "accept_admin_rotation",
+            args: ().into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
     let result = client.try_accept_admin_rotation();
-    assert!(
-        result.is_err(),
-        "attacker without pending-admin auth must not accept"
-    );
+    assert_eq!(result, Err(Err(InvokeError::Abort)));
+
+    assert_eq!(client.get_admin(), Some(admin));
+    assert_eq!(client.get_pending_admin(), Some(new_admin));
 }
 
 #[test]
@@ -408,17 +438,31 @@ fn test_cancel_admin_rotation_requires_admin_auth() {
 
     client.init(&admin, &token);
 
-    env.mock_auths(&[&admin]);
+    env.mock_auths(&[MockAuth {
+        address: &admin,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "propose_admin_rotation",
+            args: (new_admin.clone(),).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
     client.propose_admin_rotation(&new_admin);
 
-    env.mock_auths(&[&attacker]);
+    env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "cancel_admin_rotation",
+            args: ().into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
     let result = client.try_cancel_admin_rotation();
-    assert!(
-        result.is_err(),
-        "attacker without admin auth must not cancel"
-    );
+    assert_eq!(result, Err(Err(InvokeError::Abort)));
 
-    assert!(client.get_pending_admin().is_some(), "pending state must survive failed cancel");
+    assert_eq!(client.get_admin(), Some(admin));
+    assert_eq!(client.get_pending_admin(), Some(new_admin));
 }
 
 #[test]
@@ -862,10 +906,19 @@ fn test_non_admin_cannot_propose() {
 
     client.init(&admin, &token);
 
-    env.mock_auths(&[&outsider]);
+    env.mock_auths(&[MockAuth {
+        address: &outsider,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "propose_admin_rotation",
+            args: (new_admin.clone(),).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
     let result = client.try_propose_admin_rotation(&new_admin);
-    assert!(result.is_err(), "outsider must not propose rotation");
+    assert_eq!(result, Err(Err(InvokeError::Abort)));
 
+    assert_eq!(client.get_admin(), Some(admin));
     assert_no_pending_state(&client);
 }
 
@@ -883,14 +936,30 @@ fn test_non_pending_admin_cannot_accept() {
 
     client.init(&admin, &token);
 
-    env.mock_auths(&[&admin]);
+    env.mock_auths(&[MockAuth {
+        address: &admin,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "propose_admin_rotation",
+            args: (new_admin.clone(),).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
     let execute_after = client.propose_admin_rotation(&new_admin);
 
     env.ledger().set_timestamp(execute_after + 1);
 
-    env.mock_auths(&[&wrong_acceptor]);
+    env.mock_auths(&[MockAuth {
+        address: &wrong_acceptor,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "accept_admin_rotation",
+            args: ().into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
     let result = client.try_accept_admin_rotation();
-    assert!(result.is_err(), "wrong address must not accept rotation");
+    assert_eq!(result, Err(Err(InvokeError::Abort)));
 
     assert_eq!(client.get_admin(), Some(admin));
     assert_eq!(client.get_pending_admin(), Some(new_admin));
@@ -910,14 +979,31 @@ fn test_non_admin_cannot_cancel() {
 
     client.init(&admin, &token);
 
-    env.mock_auths(&[&admin]);
+    env.mock_auths(&[MockAuth {
+        address: &admin,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "propose_admin_rotation",
+            args: (new_admin.clone(),).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
     client.propose_admin_rotation(&new_admin);
 
-    env.mock_auths(&[&outsider]);
+    env.mock_auths(&[MockAuth {
+        address: &outsider,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "cancel_admin_rotation",
+            args: ().into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
     let result = client.try_cancel_admin_rotation();
-    assert!(result.is_err(), "outsider must not cancel rotation");
+    assert_eq!(result, Err(Err(InvokeError::Abort)));
 
-    assert!(client.get_pending_admin().is_some(), "pending state must survive failed cancel");
+    assert_eq!(client.get_admin(), Some(admin));
+    assert_eq!(client.get_pending_admin(), Some(new_admin));
 }
 
 #[test]
@@ -933,9 +1019,17 @@ fn test_non_admin_cannot_change_timelock_duration() {
 
     client.init(&admin, &token);
 
-    env.mock_auths(&[&outsider]);
+    env.mock_auths(&[MockAuth {
+        address: &outsider,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_rotation_timelock_duration",
+            args: (7200u64,).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
     let result = client.try_set_rotation_timelock_duration(&7200);
-    assert!(result.is_err(), "outsider must not change timelock");
+    assert_eq!(result, Err(Err(InvokeError::Abort)));
 
     assert_eq!(client.get_rotation_timelock_duration(), 86_400);
 }
@@ -1492,7 +1586,7 @@ proptest! {
         let contract_id = env.register_contract(None, BountyEscrowContract);
         let client = BountyEscrowContractClient::new(&env, &contract_id);
 
-        let mut actors = vec![];
+        let mut actors = Vec::new();
         for _ in 0..5 {
             actors.push(Address::generate(&env));
         }
@@ -1500,36 +1594,60 @@ proptest! {
         let token = Address::generate(&env);
         let mut current_admin = actors[0].clone();
         let mut expected_pending_admin: Option<Address> = None;
-        
+
         client.init(&current_admin, &token);
 
         for action in actions {
             match action {
                 AdminAction::Propose(idx) => {
                     let proposer = current_admin.clone();
-                    env.mock_auths(&[&proposer]);
                     let target = &actors[idx];
-                    
+                    env.mock_auths(&[MockAuth {
+                        address: &proposer,
+                        invoke: &MockAuthInvoke {
+                            contract: &contract_id,
+                            fn_name: "propose_admin_rotation",
+                            args: (Address::clone(target),).into_val(&env),
+                            sub_invokes: &[],
+                        },
+                    }]);
+
                     if let Ok(Ok(_)) = client.try_propose_admin_rotation(target) {
-                        expected_pending_admin = Some(target.clone());
+                        expected_pending_admin = Some(Address::clone(target));
                     }
                 }
                 AdminAction::Accept(idx) => {
                     let caller = &actors[idx];
-                    env.mock_auths(&[&caller]);
-                    
+                    env.mock_auths(&[MockAuth {
+                        address: caller,
+                        invoke: &MockAuthInvoke {
+                            contract: &contract_id,
+                            fn_name: "accept_admin_rotation",
+                            args: ().into_val(&env),
+                            sub_invokes: &[],
+                        },
+                    }]);
+
                     if let Ok(Ok(accepted)) = client.try_accept_admin_rotation() {
                         // A rotation cannot be accepted by an address that was not proposed
-                        prop_assert_eq!(Some(caller.clone()), expected_pending_admin.clone(), "Only proposed admin can accept");
-                        
+                        prop_assert_eq!(Some(Address::clone(caller)), expected_pending_admin.clone(), "Only proposed admin can accept");
+
                         current_admin = accepted;
                         expected_pending_admin = None;
                     }
                 }
                 AdminAction::Cancel(idx) => {
                     let caller = &actors[idx];
-                    env.mock_auths(&[&caller]);
-                    
+                    env.mock_auths(&[MockAuth {
+                        address: caller,
+                        invoke: &MockAuthInvoke {
+                            contract: &contract_id,
+                            fn_name: "cancel_admin_rotation",
+                            args: ().into_val(&env),
+                            sub_invokes: &[],
+                        },
+                    }]);
+
                     if let Ok(Ok(_)) = client.try_cancel_admin_rotation() {
                         // Cancelling a rotation restores the previous admin.
                         // (Which is our current_admin)

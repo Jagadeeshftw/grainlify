@@ -37,6 +37,13 @@ export type {
   ProgramReleaseSchedule,
   PayoutQueryFilter,
   ScheduleQueryFilter,
+  IdempotencyRecord,
+  BeneficiarySplit,
+  SplitConfig,
+  SplitPayoutResult,
+  ClaimStatus,
+  ClaimRecord,
+  BatchReceipt,
 } from "./program-escrow-client";
 
 export { GovernanceClient } from "./governance-client";
@@ -49,6 +56,19 @@ export type {
   VotingScheme,
   WasmHash,
 } from "./governance-client";
+
+export { GrainlifyCoreClient } from "./grainlify-core-client";
+export type {
+  GrainlifyCoreClientConfig,
+  ContractKindName,
+  ConfigSnapshot,
+  ConfigChangeProposal,
+  DeployedContract,
+  SnapshotDiff,
+  NetworkInfo,
+  StorageLayoutReport,
+  TimelockStatus as ConfigChangeTimelockStatus,
+} from "./grainlify-core-client";
 
 export {
   ViewFacadeClient,
@@ -87,6 +107,8 @@ export {
   getContractErrorMessage,
   BOUNTY_ESCROW_ERROR_MAP,
   GOVERNANCE_ERROR_MAP,
+  PROGRAM_ESCROW_ERROR_MAP,
   GRAINLIFY_CORE_ERROR_MAP,
   CIRCUIT_BREAKER_ERROR_MAP,
+  GRAINLIFY_CORE_ERROR_MAP,
 } from "./errors";

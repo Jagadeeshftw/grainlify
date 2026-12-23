@@ -159,9 +159,10 @@ failure case.
    Set it conservatively via `set_batch_size_caps` based on the profiling
    data in `GAS_TESTS.md`.
 
-4. **Profile regularly.** Run `cargo test gas_profile_scaling_summary --
-   --nocapture` after every Soroban SDK version bump or significant code
-   change. Commit the updated `GAS_TESTS.md`.
+4. **Profile regularly.** Run `cargo test -p bounty-escrow
+   gas_profile_scaling_summary -- --ignored --nocapture` after every Soroban
+   SDK version bump or significant code change. Commit the updated
+   `GAS_TESTS.md`.
 
 5. **Subscribe to `"gas_adv"` events** in your Horizon/RPC monitoring
    configuration to detect advisory-only deployments.

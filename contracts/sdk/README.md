@@ -100,6 +100,44 @@ try {
 }
 ```
 
+### Idempotent Payouts
+
+Pass an idempotency key (1–128 characters: letters, digits, `-`, `_`) so a
+retried payout never pays twice. Reusing a key returns the current program
+state; the key format is validated client-side before any RPC call. Keys
+containing other characters throw a `ContractError` with code
+`ContractErrorCode.IDEMPOTENCY_KEY_INVALID`.
+
+```typescript
+try {
+  const programData = await client.singlePayoutIdempotent(
+    'GRECIPIENT...',
+    1_000_000n,
+    'payout-2026-06-01-alice',
+    sourceKeypair,
+  );
+  console.log('Remaining balance:', programData.remaining_balance);
+} catch (error) {
+  if (error instanceof ContractError) {
+    console.error('Payout failed:', error.code, error.message);
+  }
+}
+
+// Batch payout guarded by a key (replays are safe to retry)
+const batchData = await client.batchPayoutIdempotent(
+  'batch-2026-06-01-run-1',
+  recipients,
+  amounts,
+  sourceKeypair,
+);
+
+// Check whether a key has already been consumed
+const record = await client.getIdempotencyKeyStatus('batch-2026-06-01-run-1');
+if (record?.success) {
+  console.log('Already paid', record.total_amount, 'to', record.recipient_count, 'recipients');
+}
+```
+
 ### Get Program Info
 
 ```typescript

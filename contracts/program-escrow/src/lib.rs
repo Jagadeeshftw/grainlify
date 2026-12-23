@@ -179,6 +179,7 @@ pub use dynamic_pricing::{
 };
 mod types;
 pub use types::*;
+mod twa;
 
 mod anti_abuse {
     use soroban_sdk::{symbol_short, Address, Env, Symbol};
@@ -196,7 +197,15 @@ pub use claim_period::{ClaimRecord, ClaimStatus};
 mod payout_splits;
 pub use payout_splits::{BeneficiarySplit, SplitConfig, SplitPayoutResult};
 pub mod insurance_reserve;
+#[cfg(test)]
+mod test_allowance;
+#[cfg(test)]
+mod test_draft_state;
+#[cfg(test)]
+mod test_fee_on_transfer;
+
 // #[cfg(test)] mod test_claim_period_expiry_cancellation; // pre-existing breakage
+mod test_claim_period_expiry_cancellation;
 
 mod error_recovery;
 mod reentrancy_guard;
@@ -300,7 +309,10 @@ mod test_circuit_breaker_audit;
 mod test_circuit_breaker_enforcement;
 #[cfg(test)]
 mod test_circuit_breaker_threshold;
-// #[cfg(test)] mod test_dispute_resolution; // pre-existing breakage
+#[cfg(test)]
+mod test_dispute_resolution;
+#[cfg(test)]
+mod test_scheduled_releases_trigger;
 mod fot_routing;
 mod reputation;
 #[cfg(test)]
@@ -329,7 +341,6 @@ mod test_pause_boundaries;
 mod test_rotate_payout_key_boundaries;
 
 #[cfg(test)]
-#[cfg(any())] // pre-existing breakage: uses Val, std
 mod test_reputation;
 
 // ========================================================================
@@ -349,17 +360,19 @@ mod tests;
 mod test_lifecycle_dwell_time;
 mod test_maintenance_mode;
 mod test_risk_flags;
-#[cfg(any())] // pre-existing breakage: uses Val
+#[cfg(test)]
 mod test_struct_layout;
-// #[cfg(test)] mod test_serialization_compatibility; // pre-existing breakage
+#[cfg(test)]
+mod test_serialization_compatibility;
 #[cfg(test)]
 mod test_payout_splits;
 
 #[cfg(test)]
-#[cfg(any())] // pre-existing breakage: get_role_management_schema_version no longer exposed
 mod test_program_admin;
+
 #[cfg(test)]
-#[cfg(any())] // pre-existing breakage: missing make_program_id helper and arg-count drift
+mod test_delegate_audit;
+#[cfg(test)]
 mod test_program_allowlist;
 #[cfg(test)]
 mod test_program_analytics;
@@ -383,6 +396,8 @@ mod test_program_payouts;
 mod test_program_queries;
 #[cfg(test)]
 mod test_set_paused_idempotency;
+#[cfg(test)]
+mod role_separation_test;
 #[cfg(test)]
 mod test_support;
 
@@ -1895,11 +1910,25 @@ impl ProgramEscrowContract {
     ///
     /// # Overflow Safety
     /// Uses `checked_add` to prevent balance overflow. Panics if overflow would occur.
-    pub fn lock_program_funds(env: Env, amount: i128) -> ProgramData {
+        pub fn lock_program_funds(env: Env, amount: i128) -> ProgramData {
+        Self::lock_program_funds_internal(env, amount, None)
+    }
+
+    /// Lock funds into the program escrow by pulling from a depositor allowance.
+    ///
+    /// The depositor must have approved the contract to spend `amount` of the
+    /// program token. The contract measures the actual received amount to remain
+    /// safe with fee-on-transfer tokens and credits only the balance delta.
+    pub fn lock_program_funds_from(env: Env, amount: i128, depositor: Address) -> ProgramData {
+        Self::lock_program_funds_internal(env, amount, Some(depositor))
+    }
+
+    fn lock_program_funds_internal(env: Env, amount: i128, from: Option<Address>) -> ProgramData {
         // Validation precedence (deterministic ordering):
         // 1. Contract initialized
         // 2. Paused (operational state)
         // 3. Input validation (amount)
+        // 4. Draft-state guard (program must be Active)
 
         // 1. Contract must be initialized
         if !env.storage().instance().has(&PROGRAM_DATA) {
@@ -1922,11 +1951,18 @@ impl ProgramEscrowContract {
             panic_with_error!(&env, &ContractError::InvalidAmount);
         }
 
+        // 4. Program must be Active (Draft must be published first)
+        if program_data.status == ProgramStatus::Draft {
+            panic_with_error!(&env, &ContractError::ProgramNotActive);
+        }
+
         let contract_address = env.current_contract_address();
         let token_client = token::Client::new(&env, &program_data.token_address);
 
+        // Hold the reentrancy guard around the external token call(s) and state mutation.
+        let _reentrancy_guard = ReentrancyGuard::new(&env);
+
         // Handle inbound transfer and measure actual received amount (handles fee-on-transfer tokens)
-        let from: Option<Address> = None;
         let actual_received = if let Some(depositor) = from {
             depositor.require_auth();
             let balance_before = token_client.balance(&contract_address);
@@ -1937,11 +1973,13 @@ impl ProgramEscrowContract {
             let diff = crate::token_math::safe_sub(balance_after, balance_before);
 
             if diff <= 0 {
-                panic_with_error!(&env, &ContractError::TokenTransferFailed);
+                // Zero-delta indicates fee-on-transfer/deflationary behavior that would
+                // break accounting if credited.
+                panic_with_error!(&env, &ContractError::InsufficientBalance);
             }
             diff
         } else {
-            // If No depositor is provided, we assume the tokens are already present
+            // If no depositor is provided, we assume the tokens are already present
             // and 'amount' is what should be credited.
             amount
         };
@@ -1957,7 +1995,7 @@ impl ProgramEscrowContract {
             fee_config.lock_fixed_fee,
             fee_config.fee_enabled,
         );
-        let net_amount = amount.checked_sub(fee_amount).unwrap_or(0);
+        let net_amount = actual_received.checked_sub(fee_amount).unwrap_or(0);
         if net_amount <= 0 {
             panic_with_error!(&env, &ContractError::LockFeeExceedsAmount);
         }
@@ -1986,11 +2024,11 @@ impl ProgramEscrowContract {
         }
 
         // Credit net amount to program accounting.
-        // total_funds tracks the GROSS amount deposited (before fees).
+        // total_funds tracks the GROSS credited amount (actual received before fees).
         // remaining_balance tracks the NET amount available for payouts (after fees).
         program_data.total_funds = program_data
             .total_funds
-            .checked_add(amount)
+            .checked_add(actual_received)
             .unwrap_or_else(|| panic_with_error!(&env, &ContractError::Overflow));
 
         program_data.remaining_balance = program_data
@@ -1998,7 +2036,7 @@ impl ProgramEscrowContract {
             .checked_add(net_amount)
             .unwrap_or_else(|| panic_with_error!(&env, &ContractError::Overflow));
 
-        // Store updated data — sync both legacy PROGRAM_DATA and keyed program storage
+        // Store updated data ? sync both legacy PROGRAM_DATA and keyed program storage
         let program_id_sync = program_data.program_id.clone();
         env.storage().instance().set(&PROGRAM_DATA, &program_data);
         let program_key_sync = DataKey::Program(program_id_sync);
@@ -2007,6 +2045,8 @@ impl ProgramEscrowContract {
                 .instance()
                 .set(&program_key_sync, &program_data);
         }
+
+        twa::record_lock(&env, amount);
 
         // Emit FundsLocked event
         env.events().publish(
@@ -5462,6 +5502,10 @@ impl ProgramEscrowContract {
             );
         }
 
+        // Record TWA settlement activity only after every transfer and state
+        // write succeeded (CEI).
+        twa::record_settlement(&env, recipients.len() as u64);
+
         // Emit BatchPayout event.
         env.events().publish(
             (BATCH_PAYOUT,),
@@ -5767,6 +5811,10 @@ impl ProgramEscrowContract {
                 executor,
             );
         }
+
+        // Record TWA settlement activity only after transfers and state writes
+        // succeeded (CEI).
+        twa::record_settlement(&env, 1);
 
         env.events().publish(
             (PAYOUT,),
@@ -6782,6 +6830,8 @@ impl ProgramEscrowContract {
             }
         }
 
+        twa::record_lock(&env, amount);
+
         env.events().publish(
             (FUNDS_LOCKED,),
             FundsLockedEvent {
@@ -6835,6 +6885,8 @@ impl ProgramEscrowContract {
                 env.storage().instance().set(&PROGRAM_DATA, &program_data);
             }
         }
+
+        twa::record_settlement(&env, 1);
 
         env.events()
             .publish((symbol_short!("Payout"),), (program_id, recipient, amount));
@@ -7197,6 +7249,11 @@ impl ProgramEscrowContract {
         Self::paginate_filtered(&env, history, offset, limit, |record| {
             record.recipient == recipient
         })
+    }
+
+    /// Return time-weighted average metrics over the rolling 24-hour window.
+    pub fn get_time_weighted_metrics(env: Env) -> TimeWeightedMetrics {
+        twa::snapshot(&env)
     }
 
     /// Get aggregate statistics for the program
@@ -7639,7 +7696,7 @@ impl ProgramEscrowContract {
 
         // Only one active dispute at a time
         if Self::dispute_state(&env) == DisputeState::Open {
-            panic_with_error!(&env, &ContractError::NoActiveDispute);
+            panic_with_error!(&env, &ContractError::DisputeAlreadyOpen);
         }
 
         let now = env.ledger().timestamp();
@@ -8176,7 +8233,6 @@ mod test_set_paused_auth;
 #[cfg(any())]
 mod test_batch_receipts;
 #[cfg(test)]
-#[cfg(any())]
 mod test_event_ordering;
 #[cfg(test)]
 mod test_rbac;
@@ -8187,7 +8243,8 @@ mod release_schedule_host;
 
 #[cfg(test)]
 mod test_event_schema;
+#[cfg(test)]
+mod test_time_weighted_metrics;
 
 #[cfg(test)]
-#[cfg(any())] // pre-existing breakage: arg-count drift and Vec::unwrap misuse
 mod recipient_index_tests;
