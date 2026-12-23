@@ -62,8 +62,8 @@ mod tests {
     fn test_registry_entry_count() {
         assert_eq!(
             registered_count(),
-            11,
-            "Expected exactly 11 entries in GRAINLIFY_CORE_REGISTRY (3 common + 8 governance)"
+            21,
+            "Expected exactly 21 entries in GRAINLIFY_CORE_REGISTRY"
         );
     }
 
@@ -144,8 +144,8 @@ mod tests {
     }
 
     #[test]
-    fn test_lookup_unassigned_code_109() {
-        assert_eq!(lookup_name(109), None);
+    fn test_lookup_config_change_not_found() {
+        assert_eq!(lookup_name(109), Some("ConfigChangeNotFound"));
     }
 
     #[test]
@@ -157,7 +157,10 @@ mod tests {
 
     #[test]
     fn test_is_registered_true_for_all_known_codes() {
-        let known = [1u32, 2, 3, 101, 102, 103, 104, 105, 106, 107, 108];
+        let known = [
+            1u32, 2, 3, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114,
+            115, 116, 117, 118,
+        ];
         for code in known {
             assert!(is_registered(code), "code {code} must be registered");
         }
@@ -165,7 +168,7 @@ mod tests {
 
     #[test]
     fn test_is_registered_false_for_gaps() {
-        let gaps = [0u32, 4, 99, 100, 109, 200, 9999];
+        let gaps = [0u32, 4, 99, 100, 119, 200, 9999];
         for code in gaps {
             assert!(!is_registered(code), "code {code} must NOT be registered");
         }
@@ -202,6 +205,31 @@ mod tests {
             ),
             (ContractError::SnapshotPruned as u32, "SnapshotPruned"),
             (ContractError::InvalidPagination as u32, "InvalidPagination"),
+            (ContractError::ConfigChangeNotFound as u32, "ConfigChangeNotFound"),
+            (
+                ContractError::ConfigChangeAlreadyExecuted as u32,
+                "ConfigChangeAlreadyExecuted",
+            ),
+            (
+                ContractError::ConfigChangeCancelled as u32,
+                "ConfigChangeCancelled",
+            ),
+            (ContractError::ConfigDelayOutOfRange as u32, "ConfigDelayOutOfRange"),
+            (
+                ContractError::ConfigSnapshotNotFound as u32,
+                "ConfigSnapshotNotFound",
+            ),
+            (
+                ContractError::ConfigChangeDelayNotMet as u32,
+                "ConfigChangeDelayNotMet",
+            ),
+            (ContractError::RestoreNotPending as u32, "RestoreNotPending"),
+            (
+                ContractError::RestoreSnapshotMismatch as u32,
+                "RestoreSnapshotMismatch",
+            ),
+            (ContractError::RestoreExpired as u32, "RestoreExpired"),
+            (ContractError::RegistryFull as u32, "RegistryFull"),
         ];
         for (code, name) in variants {
             assert!(
@@ -240,6 +268,31 @@ mod tests {
             ),
             (ContractError::SnapshotPruned as u32, "SnapshotPruned"),
             (ContractError::InvalidPagination as u32, "InvalidPagination"),
+            (ContractError::ConfigChangeNotFound as u32, "ConfigChangeNotFound"),
+            (
+                ContractError::ConfigChangeAlreadyExecuted as u32,
+                "ConfigChangeAlreadyExecuted",
+            ),
+            (
+                ContractError::ConfigChangeCancelled as u32,
+                "ConfigChangeCancelled",
+            ),
+            (ContractError::ConfigDelayOutOfRange as u32, "ConfigDelayOutOfRange"),
+            (
+                ContractError::ConfigSnapshotNotFound as u32,
+                "ConfigSnapshotNotFound",
+            ),
+            (
+                ContractError::ConfigChangeDelayNotMet as u32,
+                "ConfigChangeDelayNotMet",
+            ),
+            (ContractError::RestoreNotPending as u32, "RestoreNotPending"),
+            (
+                ContractError::RestoreSnapshotMismatch as u32,
+                "RestoreSnapshotMismatch",
+            ),
+            (ContractError::RestoreExpired as u32, "RestoreExpired"),
+            (ContractError::RegistryFull as u32, "RegistryFull"),
         ];
         for (code, expected_name) in variants {
             assert_eq!(
@@ -264,6 +317,16 @@ mod tests {
             ContractError::SnapshotRestoreAdminPending as u32,
             ContractError::SnapshotPruned as u32,
             ContractError::InvalidPagination as u32,
+            ContractError::ConfigChangeNotFound as u32,
+            ContractError::ConfigChangeAlreadyExecuted as u32,
+            ContractError::ConfigChangeCancelled as u32,
+            ContractError::ConfigDelayOutOfRange as u32,
+            ContractError::ConfigSnapshotNotFound as u32,
+            ContractError::ConfigChangeDelayNotMet as u32,
+            ContractError::RestoreNotPending as u32,
+            ContractError::RestoreSnapshotMismatch as u32,
+            ContractError::RestoreExpired as u32,
+            ContractError::RegistryFull as u32,
         ];
         for i in 0..discriminants.len() {
             for j in (i + 1)..discriminants.len() {
@@ -281,7 +344,7 @@ mod tests {
         // The registry length must equal the number of ContractError variants.
         // If they diverge, a variant was added to the enum but not the registry
         // (or vice-versa).
-        let enum_count = 11; // update when ContractError grows
+        let enum_count = 21; // update when ContractError grows
         assert_eq!(
             registered_count(),
             enum_count,
@@ -748,6 +811,16 @@ mod tests {
             ContractError::SnapshotRestoreAdminPending as u32,
             ContractError::SnapshotPruned as u32,
             ContractError::InvalidPagination as u32,
+            ContractError::ConfigChangeNotFound as u32,
+            ContractError::ConfigChangeAlreadyExecuted as u32,
+            ContractError::ConfigChangeCancelled as u32,
+            ContractError::ConfigDelayOutOfRange as u32,
+            ContractError::ConfigSnapshotNotFound as u32,
+            ContractError::ConfigChangeDelayNotMet as u32,
+            ContractError::RestoreNotPending as u32,
+            ContractError::RestoreSnapshotMismatch as u32,
+            ContractError::RestoreExpired as u32,
+            ContractError::RegistryFull as u32,
         ];
 
         for code in contract_codes {

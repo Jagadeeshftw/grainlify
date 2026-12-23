@@ -16,6 +16,7 @@ import {
   getContractErrorMessage,
   BOUNTY_ESCROW_ERROR_MAP,
   GOVERNANCE_ERROR_MAP,
+  GRAINLIFY_CORE_ERROR_MAP,
   CIRCUIT_BREAKER_ERROR_MAP,
 } from "../errors";
 
@@ -186,6 +187,45 @@ describe("Numeric error code tables", () => {
       for (const code of GOVERNANCE_DISCRIMINANTS) {
         expect(GOVERNANCE_ERROR_MAP[code]).toBeDefined();
       }
+    });
+
+    describe("Grainlify Core", () => {
+      const discriminants = [
+        1, 2, 3, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113,
+        114, 115, 116, 117, 118,
+      ];
+
+      it("maps every ContractError discriminant", () => {
+        for (const code of discriminants) {
+          expect(GRAINLIFY_CORE_ERROR_MAP[code]).toBeDefined();
+        }
+      });
+
+      it("resolves every code via parseContractErrorByCode", () => {
+        for (const code of discriminants) {
+          const err = parseContractErrorByCode(code, "grainlify_core");
+          expect(err).toBeInstanceOf(ContractError);
+          expect(err.code).not.toBe("CONTRACT_ERROR");
+          expect(err.contractErrorCode).toBe(code);
+        }
+      });
+
+      it("resolves numeric host errors when the contract is provided", () => {
+        const err = parseContractError(
+          new Error("Error(Contract, #109)"),
+          "grainlify_core",
+        );
+        expect(err.code).toBe(
+          ContractErrorCode.CORE_CONFIG_CHANGE_NOT_FOUND,
+        );
+        expect(err.contractErrorCode).toBe(109);
+      });
+
+      it("returns a generic error for unmapped codes", () => {
+        const err = parseContractErrorByCode(999, "grainlify_core");
+        expect(err.code).toBe("CONTRACT_ERROR");
+        expect(err.contractErrorCode).toBe(999);
+      });
     });
 
     it("resolves via parseContractErrorByCode", () => {
@@ -390,6 +430,7 @@ describe("Enum size regression guards", () => {
     const count = Object.keys(ContractErrorCode).length;
     // Update this if the unified registry gains or removes codes.
     expect(count).toBe(121);
+    expect(count).toBe(103);
   });
 
   it("BOUNTY_ESCROW_ERROR_MAP has the expected number of entries", () => {

@@ -62,8 +62,8 @@ compile_error!(
 );
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, symbol_short, Address, BytesN, Env,
-    String, Symbol, Vec,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, Address,
+    BytesN, Env, String, Symbol, Vec,
 };
 pub mod asset;
 pub mod commit_reveal;
@@ -111,6 +111,26 @@ pub enum ContractError {
     SnapshotPruned = 107,
     /// Pagination parameters are invalid (offset > total or limit = 0)
     InvalidPagination = 108,
+    /// Config-change proposal does not exist
+    ConfigChangeNotFound = 109,
+    /// Config-change proposal was already executed
+    ConfigChangeAlreadyExecuted = 110,
+    /// Config-change proposal was already cancelled
+    ConfigChangeCancelled = 111,
+    /// Config-change delay is outside the permitted range
+    ConfigDelayOutOfRange = 112,
+    /// Configuration snapshot does not exist
+    ConfigSnapshotNotFound = 113,
+    /// Config-change timelock has not elapsed
+    ConfigChangeDelayNotMet = 114,
+    /// No admin restore is pending
+    RestoreNotPending = 115,
+    /// Snapshot ID does not match the pending admin restore
+    RestoreSnapshotMismatch = 116,
+    /// Pending admin restore has expired
+    RestoreExpired = 117,
+    /// Deployed-contract registry has reached its capacity
+    RegistryFull = 118,
 }
 pub const STORAGE_SCHEMA_VERSION: u32 = 1;
 pub const LIVENESS_SCHEMA_VERSION: u32 = 1;
@@ -1246,10 +1266,10 @@ impl GrainlifyContract {
         Self::require_not_read_only(&env);
 
         if delay_seconds < MIN_TIMELOCK_DELAY {
-            panic!("Config change delay must be at least 1 hour (3600 seconds)");
+            panic_with_error!(&env, &ContractError::ConfigDelayOutOfRange);
         }
         if delay_seconds > MAX_TIMELOCK_DELAY {
-            panic!("Config change delay cannot exceed 30 days (2592000 seconds)");
+            panic_with_error!(&env, &ContractError::ConfigDelayOutOfRange);
         }
 
         let old_delay = Self::get_config_change_delay(env.clone());
@@ -1277,7 +1297,7 @@ impl GrainlifyContract {
             .instance()
             .has(&DataKey::ConfigSnapshot(snapshot_id))
         {
-            panic!("Snapshot not found or has been pruned");
+            panic_with_error!(&env, &ContractError::SnapshotPruned);
         }
 
         let proposal_id: u64 = env
@@ -1353,13 +1373,13 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::ConfigChangeProposal(proposal_id))
-            .unwrap_or_else(|| panic!("Config change proposal not found"));
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::ConfigChangeNotFound));
 
         if proposal.executed {
-            panic!("Config change proposal already executed");
+            panic_with_error!(&env, &ContractError::ConfigChangeAlreadyExecuted);
         }
         if proposal.cancelled {
-            panic!("Config change proposal already cancelled");
+            panic_with_error!(&env, &ContractError::ConfigChangeCancelled);
         }
 
         proposal.cancelled = true;
@@ -1380,20 +1400,17 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::ConfigChangeProposal(proposal_id))
-            .unwrap_or_else(|| panic!("Config change proposal not found"));
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::ConfigChangeNotFound));
 
         if proposal.cancelled {
-            panic!("Config change proposal has been cancelled");
+            panic_with_error!(&env, &ContractError::ConfigChangeCancelled);
         }
         if proposal.executed {
-            panic!("Config change proposal already executed");
+            panic_with_error!(&env, &ContractError::ConfigChangeAlreadyExecuted);
         }
         let now = env.ledger().timestamp();
         if now < proposal.execute_after {
-            panic!(
-                "Config change timelock not met: {} seconds remaining",
-                proposal.execute_after.saturating_sub(now)
-            );
+            panic_with_error!(&env, &ContractError::ConfigChangeDelayNotMet);
         }
 
         Self::restore_snapshot_with_checks(&env, proposal.snapshot_id);
@@ -1815,12 +1832,12 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::ConfigSnapshot(from_id))
-            .unwrap_or_else(|| panic!("Snapshot not found: from_id"));
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::ConfigSnapshotNotFound));
         let to: CoreConfigSnapshot = env
             .storage()
             .instance()
             .get(&DataKey::ConfigSnapshot(to_id))
-            .unwrap_or_else(|| panic!("Snapshot not found: to_id"));
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::ConfigSnapshotNotFound));
         SnapshotDiff {
             from_id,
             to_id,
@@ -1867,6 +1884,7 @@ impl GrainlifyContract {
             .instance()
             .get(&DataKey::ConfigSnapshot(snapshot_id))
             .unwrap_or_else(|| panic_with_error!(env, ContractError::SnapshotPruned));
+            .unwrap_or_else(|| panic_with_error!(env, &ContractError::SnapshotPruned));
 
         let current_admin: Option<Address> = env.storage().instance().get(&DataKey::Admin);
 
@@ -1929,10 +1947,10 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::PendingAdminRestore)
-            .unwrap_or_else(|| panic!("No pending admin restore found"));
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::RestoreNotPending));
 
         if pending.snapshot_id != snapshot_id {
-            panic!("Snapshot ID does not match pending restore");
+            panic_with_error!(&env, &ContractError::RestoreSnapshotMismatch);
         }
 
         // The proposed new admin must authorize this
@@ -1946,14 +1964,14 @@ impl GrainlifyContract {
             env.storage()
                 .instance()
                 .remove(&DataKey::PendingAdminRestore);
-            panic!("Pending admin restore has expired");
+            panic_with_error!(&env, &ContractError::RestoreExpired);
         }
 
         let snapshot: CoreConfigSnapshot = env
             .storage()
             .instance()
             .get(&DataKey::ConfigSnapshot(snapshot_id))
-            .unwrap_or_else(|| panic!("Snapshot not found"));
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::ConfigSnapshotNotFound));
 
         Self::apply_snapshot_restore(&env, &snapshot);
 
@@ -2168,7 +2186,7 @@ impl GrainlifyContract {
 
         if !existed {
             if index.len() >= MAX_DEPLOYED_CONTRACTS {
-                panic!("Registry full");
+                panic_with_error!(&env, &ContractError::RegistryFull);
             }
             index.push_back(address.clone());
         }
@@ -2255,7 +2273,7 @@ impl GrainlifyContract {
         let total = index.len();
         let off = offset.unwrap_or(0);
         if off > total {
-            panic!("Offset exceeds registry size");
+            panic_with_error!(&env, &ContractError::InvalidPagination);
         }
 
         let lim = limit.unwrap_or(total.saturating_sub(off));
