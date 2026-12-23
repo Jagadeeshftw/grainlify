@@ -69,6 +69,8 @@ mod capability_replay_tests;
 #[cfg(test)]
 mod test_fee_on_transfer;
 #[cfg(test)]
+mod test_draft_state;
+#[cfg(test)]
 mod test_fee_routing;
 #[cfg(test)]
 mod test_filter_pagination;
@@ -310,7 +312,7 @@ pub enum Error {
     FieldTooLong = 72,
     /// Not enough multisig approvals have been recorded via `approve_large_release`
     /// to satisfy the current `required_signatures` threshold.
-    InsufficientApprovals = 67,
+    InsufficientApprovals = 73,
 }
 
 /// Timelock-specific error aliases.
