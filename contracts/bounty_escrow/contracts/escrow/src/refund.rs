@@ -151,7 +151,12 @@ pub(crate) fn compute_refund_eligibility(env: &Env, bounty_id: u64) -> RefundEli
         approval_present: false,
     };
     if let Some(app) = approval {
-        if app.amount <= 0 || app.amount > escrow.remaining_amount {
+        let effective_amount = if app.mode == RefundMode::Full {
+            escrow.remaining_amount
+        } else {
+            app.amount
+        };
+        if effective_amount <= 0 || effective_amount > escrow.remaining_amount {
             return RefundEligibilityView {
                 eligible: false,
                 code: RefundEligibilityCode::IneligibleInvalidApproval,
@@ -167,7 +172,7 @@ pub(crate) fn compute_refund_eligibility(env: &Env, bounty_id: u64) -> RefundEli
             env,
             bounty_id,
             escrow.remaining_amount,
-            app.amount,
+            effective_amount,
         )
         .is_err()
         {
@@ -180,7 +185,7 @@ pub(crate) fn compute_refund_eligibility(env: &Env, bounty_id: u64) -> RefundEli
             eligible: true,
             code: RefundEligibilityCode::EligibleAdminApproval,
             bounty_id,
-            amount: app.amount,
+            amount: effective_amount,
             recipient: Some(app.recipient),
             now,
             deadline: escrow.deadline,
@@ -491,7 +496,12 @@ pub fn refund(env: Env, bounty_id: u64) -> Result<(), Error> {
 
     let (refund_amount, refund_to, is_full) = if let Some(app) = approval.clone() {
         let full = app.mode == RefundMode::Full || app.amount >= escrow.remaining_amount;
-        (app.amount, app.recipient, full)
+        let amount = if app.mode == RefundMode::Full {
+            escrow.remaining_amount
+        } else {
+            app.amount
+        };
+        (amount, app.recipient, full)
     } else {
         // Standard refund after deadline
         (escrow.remaining_amount, escrow.depositor.clone(), true)
@@ -901,7 +911,12 @@ pub fn refund_resolved(env: Env, bounty_id: u64, recipient: Address) -> Result<(
 
     let (refund_amount, refund_to, is_full) = if let Some(app) = approval.clone() {
         let full = app.mode == RefundMode::Full || app.amount >= anon.remaining_amount;
-        (app.amount, app.recipient, full)
+        let amount = if app.mode == RefundMode::Full {
+            anon.remaining_amount
+        } else {
+            app.amount
+        };
+        (amount, app.recipient, full)
     } else {
         // Standard refund after deadline
         (anon.remaining_amount, recipient.clone(), true)

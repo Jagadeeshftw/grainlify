@@ -1066,7 +1066,11 @@ pub struct Capability {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RefundMode {
+    /// Refunds the entire remaining escrow balance, ignoring `RefundApproval::amount`,
+    /// and transitions the escrow to `EscrowStatus::Refunded` with `remaining_amount == 0`.
     Full,
+    /// Refunds `RefundApproval::amount` from the remaining balance, transitioning to
+    /// `EscrowStatus::PartiallyRefunded` (or `EscrowStatus::Refunded` if `remaining_amount` reaches 0).
     Partial,
 }
 
