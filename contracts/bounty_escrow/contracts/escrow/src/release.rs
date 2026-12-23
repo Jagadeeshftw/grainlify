@@ -49,16 +49,13 @@ pub(crate) fn release_funds_logic(
     admin.require_auth();
 
     // 5. Business logic: bounty must exist and be locked
-    if !env.storage().persistent().has(&DataKey::Escrow(bounty_id)) {
-        reentrancy_guard::release(&env);
-        return Err(Error::BountyNotFound);
-    }
-
-    let mut escrow: Escrow = env
-        .storage()
-        .persistent()
-        .get(&DataKey::Escrow(bounty_id))
-        .unwrap();
+    let mut escrow: Escrow = match env.storage().persistent().get(&DataKey::Escrow(bounty_id)) {
+        Some(e) => e,
+        None => {
+            reentrancy_guard::release(&env);
+            return Err(Error::BountyNotFound);
+        }
+    };
 
     crate::pause_freeze::ensure_escrow_not_frozen(&env, bounty_id)?;
     crate::pause_freeze::ensure_address_not_frozen(&env, &escrow.depositor)?;
@@ -153,10 +150,11 @@ pub(crate) fn release_funds_logic(
     }
 
     // EFFECTS: update state before external calls (CEI)
+    let prev_status = escrow.status;
     escrow.status = EscrowStatus::Released;
     escrow.remaining_amount = 0;
     invariants::assert_escrow(&env, &escrow);
-    crate::index::sync_status(&env, bounty_id, escrow.status);
+    crate::index::sync_status_transition(&env, bounty_id, prev_status, escrow.status);
     env.storage()
         .persistent()
         .set(&DataKey::Escrow(bounty_id), &escrow);
@@ -226,16 +224,13 @@ pub(crate) fn release_with_conversion_logic(
     admin.require_auth();
 
     // 5. Business logic: bounty must exist and be locked
-    if !env.storage().persistent().has(&DataKey::Escrow(bounty_id)) {
-        reentrancy_guard::release(&env);
-        return Err(Error::BountyNotFound);
-    }
-
-    let mut escrow: Escrow = env
-        .storage()
-        .persistent()
-        .get(&DataKey::Escrow(bounty_id))
-        .unwrap();
+    let mut escrow: Escrow = match env.storage().persistent().get(&DataKey::Escrow(bounty_id)) {
+        Some(e) => e,
+        None => {
+            reentrancy_guard::release(&env);
+            return Err(Error::BountyNotFound);
+        }
+    };
 
     crate::pause_freeze::ensure_escrow_not_frozen(&env, bounty_id)?;
     crate::pause_freeze::ensure_address_not_frozen(&env, &escrow.depositor)?;
@@ -331,10 +326,11 @@ pub(crate) fn release_with_conversion_logic(
     }
 
     // EFFECTS: update state before external calls (CEI)
+    let prev_status = escrow.status;
     escrow.status = EscrowStatus::Released;
     escrow.remaining_amount = 0;
     invariants::assert_escrow(&env, &escrow);
-    crate::index::sync_status(&env, bounty_id, escrow.status);
+    crate::index::sync_status_transition(&env, bounty_id, prev_status, escrow.status);
     env.storage()
         .persistent()
         .set(&DataKey::Escrow(bounty_id), &escrow);
@@ -927,20 +923,17 @@ pub fn batch_release_funds(env: Env, items: Vec<ReleaseFundsItem>) -> Result<u32
         let mut total_amount: i128 = 0;
         for item in items.iter() {
             // Check if bounty exists
-            if !env
-                .storage()
-                .persistent()
-                .has(&DataKey::Escrow(item.bounty_id))
-            {
-                reentrancy_guard::release(&env);
-                return Err(Error::BountyNotFound);
-            }
-
-            let escrow: Escrow = env
+            let escrow: Escrow = match env
                 .storage()
                 .persistent()
                 .get(&DataKey::Escrow(item.bounty_id))
-                .unwrap();
+            {
+                Some(e) => e,
+                None => {
+                    reentrancy_guard::release(&env);
+                    return Err(Error::BountyNotFound);
+                }
+            };
 
             crate::pause_freeze::ensure_escrow_not_frozen(&env, item.bounty_id)?;
             crate::pause_freeze::ensure_address_not_frozen(&env, &escrow.depositor)?;
@@ -980,8 +973,10 @@ pub fn batch_release_funds(env: Env, items: Vec<ReleaseFundsItem>) -> Result<u32
         let ordered_items = crate::admin::order_batch_release_items(&env, &items);
 
         // EFFECTS: update all escrow records before any external calls (CEI)
-        // We collect (contributor, amount) pairs for the transfer pass.
+        // We collect (contributor, amount) pairs for the transfer pass and
+        // batch-update the status index once for all released escrows.
         let mut release_pairs: Vec<(Address, i128)> = Vec::new(&env);
+        let mut released_ids: Vec<u64> = Vec::new(&env);
         let mut released_count = 0u32;
         for item in ordered_items.iter() {
             // Rate-limit each contributor per executed item, matching
@@ -999,15 +994,21 @@ pub fn batch_release_funds(env: Env, items: Vec<ReleaseFundsItem>) -> Result<u32
             let amount = escrow.amount;
             escrow.status = EscrowStatus::Released;
             escrow.remaining_amount = 0;
-            crate::index::sync_status(&env, item.bounty_id, escrow.status);
             env.storage()
                 .persistent()
                 .set(&DataKey::Escrow(item.bounty_id), &escrow);
             crate::lock::renew_escrow_record(&env, item.bounty_id, true);
 
+            released_ids.push_back(item.bounty_id);
             release_pairs.push_back((item.contributor.clone(), amount));
             released_count += 1;
         }
+        crate::index::batch_sync_status_transition(
+            &env,
+            &released_ids,
+            EscrowStatus::Locked,
+            EscrowStatus::Released,
+        );
 
         // INTERACTION: all external token transfers happen after state is finalized
         for (idx, item) in ordered_items.iter().enumerate() {
