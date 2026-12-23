@@ -2056,7 +2056,7 @@ fn test_lock_and_release_fixed_fee_collection() {
 }
 
 #[test]
-#[should_panic(expected = "Rate limit exceeded")]
+#[should_panic(expected = "Error(Contract, #68)")]
 fn test_batch_lock_rejects_batch_over_rate_limit() {
     let setup = TestSetup::new();
     setup.env.as_contract(&setup.escrow.address, || {
@@ -2091,7 +2091,7 @@ fn test_batch_lock_rejects_batch_over_rate_limit() {
 }
 
 #[test]
-#[should_panic(expected = "Rate limit exceeded")]
+#[should_panic(expected = "Error(Contract, #68)")]
 fn test_batch_release_rejects_batch_over_rate_limit() {
     let setup = TestSetup::new();
     setup.escrow.set_whitelist_entry(&setup.depositor, &true);
