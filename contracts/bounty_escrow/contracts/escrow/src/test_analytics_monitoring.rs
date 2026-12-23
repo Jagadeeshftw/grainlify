@@ -60,7 +60,7 @@ use crate::{BountyEscrowContract, BountyEscrowContractClient, EscrowStatus, Refu
 use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, Events, Ledger},
-    token, Address, Env,
+    token, Address, Env, IntoVal, Symbol, TryIntoVal,
 };
 
 // ---------------------------------------------------------------------------
@@ -847,7 +847,7 @@ fn test_refund_history_empty_before_any_refund() {
     let deadline = env.ledger().timestamp() + 2000;
     escrow.lock_funds(&depositor, &190, &1_000, &deadline);
 
-    let history = escrow.get_refund_history(&190);
+    let history = escrow.get_refund_history(&190).unwrap();
     assert_eq!(
         history.len(),
         0,
@@ -856,8 +856,7 @@ fn test_refund_history_empty_before_any_refund() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #56)")] // BountyNotFound
-fn test_refund_history_panics_for_nonexistent_bounty() {
+fn test_refund_history_returns_typed_error_for_nonexistent_bounty() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
@@ -865,7 +864,11 @@ fn test_refund_history_panics_for_nonexistent_bounty() {
     let escrow = create_escrow_contract(&env);
     escrow.init(&admin, &token.address);
 
-    escrow.get_refund_history(&999_u64);
+    let error = escrow
+        .try_get_refund_history(&999_u64)
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(error, crate::Error::BountyNotFound);
 }
 
 // ===========================================================================
@@ -883,15 +886,29 @@ fn test_lock_emits_at_least_one_event() {
     escrow.init(&admin, &token.address);
     token_admin.mint(&depositor, &1_000_000);
 
-    let before = env.events().all().len();
     let deadline = env.ledger().timestamp() + 1000;
     escrow.lock_funds(&depositor, &200, &1_000, &deadline);
-    let after = env.events().all().len();
-
-    assert!(
-        after > before,
-        "lock_funds must emit at least one monitoring event"
-    );
+    let mut event_found = false;
+    for (_, topics, data) in env.events().all().iter() {
+        let Some(topic) = topics.get(0) else {
+            continue;
+        };
+        let topic: Symbol = topic.into_val(&env);
+        if topic == symbol_short!("f_lock") {
+            let bounty_id: u64 = topics.get(1).unwrap().into_val(&env);
+            let event: crate::events::FundsLocked = data
+                .try_into_val(&env)
+                .expect("f_lock event payload must match FundsLocked");
+            assert_eq!(bounty_id, 200);
+            assert_eq!(event.version, crate::events::EVENT_VERSION_V2);
+            assert_eq!(event.bounty_id, 200);
+            assert_eq!(event.amount, 1_000);
+            assert_eq!(event.depositor, depositor);
+            assert_eq!(event.deadline, deadline);
+            event_found = true;
+        }
+    }
+    assert!(event_found, "lock_funds must emit a FundsLocked event");
 }
 
 #[test]
@@ -909,14 +926,28 @@ fn test_release_emits_at_least_one_event() {
     let deadline = env.ledger().timestamp() + 1000;
     escrow.lock_funds(&depositor, &201, &1_000, &deadline);
 
-    let before = env.events().all().len();
     escrow.release_funds(&201, &contributor);
-    let after = env.events().all().len();
-
-    assert!(
-        after > before,
-        "release_funds must emit at least one monitoring event"
-    );
+    let mut event_found = false;
+    for (_, topics, data) in env.events().all().iter() {
+        let Some(topic) = topics.get(0) else {
+            continue;
+        };
+        let topic: Symbol = topic.into_val(&env);
+        if topic == symbol_short!("f_rel") {
+            let bounty_id: u64 = topics.get(1).unwrap().into_val(&env);
+            let event: crate::events::FundsReleased = data
+                .try_into_val(&env)
+                .expect("f_rel event payload must match FundsReleased");
+            assert_eq!(bounty_id, 201);
+            assert_eq!(event.version, crate::events::EVENT_VERSION_V2);
+            assert_eq!(event.bounty_id, 201);
+            assert_eq!(event.amount, 1_000);
+            assert_eq!(event.recipient, contributor);
+            assert_eq!(event.timestamp, env.ledger().timestamp());
+            event_found = true;
+        }
+    }
+    assert!(event_found, "release_funds must emit a FundsReleased event");
 }
 
 #[test]
@@ -934,14 +965,31 @@ fn test_refund_emits_at_least_one_event() {
     escrow.lock_funds(&depositor, &202, &1_000, &deadline);
     env.ledger().set_timestamp(deadline + 1);
 
-    let before = env.events().all().len();
     escrow.refund(&202);
-    let after = env.events().all().len();
-
-    assert!(
-        after > before,
-        "refund must emit at least one monitoring event"
-    );
+    let mut event_found = false;
+    for (_, topics, data) in env.events().all().iter() {
+        let Some(topic) = topics.get(0) else {
+            continue;
+        };
+        let topic: Symbol = topic.into_val(&env);
+        if topic == symbol_short!("f_ref") {
+            let bounty_id: u64 = topics.get(1).unwrap().into_val(&env);
+            let event: crate::events::FundsRefunded = data
+                .try_into_val(&env)
+                .expect("f_ref event payload must match FundsRefunded");
+            assert_eq!(bounty_id, 202);
+            assert_eq!(event.version, crate::events::EVENT_VERSION_V2);
+            assert_eq!(event.bounty_id, 202);
+            assert_eq!(event.amount, 1_000);
+            assert_eq!(event.refund_to, depositor);
+            assert_eq!(
+                event.trigger_type,
+                crate::events::RefundTriggerType::DeadlineExpired
+            );
+            event_found = true;
+        }
+    }
+    assert!(event_found, "refund must emit a FundsRefunded event");
 }
 
 #[test]
@@ -1152,7 +1200,7 @@ fn test_get_balance_matches_locked_total_after_locks() {
     escrow.lock_funds(&depositor, &280, &1_000, &deadline);
     escrow.lock_funds(&depositor, &281, &2_000, &deadline);
 
-    let balance = escrow.get_balance();
+    let balance = escrow.get_balance().unwrap();
     let stats = escrow.get_aggregate_stats();
 
     // All locked, none released/refunded – contract balance must equal total_locked
@@ -1180,9 +1228,9 @@ fn test_get_balance_decreases_after_release() {
     escrow.lock_funds(&depositor, &290, &1_000, &deadline);
     escrow.lock_funds(&depositor, &291, &500, &deadline);
 
-    let before_release = escrow.get_balance();
+    let before_release = escrow.get_balance().unwrap();
     escrow.release_funds(&290, &contributor);
-    let after_release = escrow.get_balance();
+    let after_release = escrow.get_balance().unwrap();
 
     assert_eq!(before_release, 1_500);
     assert_eq!(after_release, 500);
@@ -1209,7 +1257,7 @@ fn test_get_balance_zero_after_all_escrows_settled() {
     escrow.refund(&296);
 
     assert_eq!(
-        escrow.get_balance(),
+        escrow.get_balance().unwrap(),
         0,
         "contract balance must be zero when all escrows are settled"
     );
@@ -1534,12 +1582,12 @@ fn test_aggregate_stats_after_partial_refund() {
     escrow.approve_refund(&340, &800, &depositor, &RefundMode::Partial);
     escrow.refund(&340);
 
-    let info = escrow.get_escrow_info(&340);
+    let info = escrow.get_escrow_info(&340).unwrap();
     assert_eq!(info.status, EscrowStatus::PartiallyRefunded);
     assert_eq!(info.remaining_amount, 1_200);
 
     // Contract should still hold the remaining amount
-    assert_eq!(escrow.get_balance(), 1_200);
+    assert_eq!(escrow.get_balance().unwrap(), 1_200);
 }
 
 // ===========================================================================

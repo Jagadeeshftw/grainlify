@@ -56,9 +56,8 @@ mod test_multi_region_treasury;
 #[cfg(test)]
 mod test_rbac;
 // #[cfg(test)] mod test_rbac;
-// Analytics & monitoring suite – enabled by issue #1882 (all referenced
-// functions are now implemented).
-// #[cfg(test)] mod test_analytics_monitoring; // pre-existing breakage: depends on query/metadata/analytics API never implemented (see #1975 CI)
+#[cfg(test)]
+mod test_analytics_monitoring;
 // #[cfg(test)] mod test_renew_rollover;
 // #[cfg(test)] mod test_risk_flags;
 mod traits;
@@ -2262,7 +2261,6 @@ mod test_state_verification;
 #[cfg(test)]
 mod test;
 // Pre-existing broken test modules — excluded until their referenced types/methods are implemented:
-// (test_analytics_monitoring and test_query_filters enabled by issue #1882 — see top of file)
 #[cfg(test)]
 mod test_auto_refund_permissions;
 // #[cfg(test)] mod test_blacklist_and_whitelist;
