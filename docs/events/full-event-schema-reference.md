@@ -446,6 +446,33 @@ data   : FeeRecipientUpdatedEvent { version, old_recipient, new_recipient, updat
 
 ---
 
+### 1.24 FeeWaiverUpdated
+
+Emitted by `set_fee_waiver` when an admin enables or disables the per-payout-type fee waiver.
+
+```
+topics : (FeeWaivr)
+data   : FeeWaiverUpdatedEvent {
+    version:         u32,     // EVENT_VERSION_V2 (2)
+    payout_type_bit: u32,     // FEE_WAIVER_SINGLE (1) or FEE_WAIVER_BATCH (2)
+    waived:          bool,    // true = waiver enabled; false = waiver cleared
+    updated_by:      Address, // admin address that made the change
+    timestamp:       u64,     // ledger timestamp at the time of the call
+}
+```
+
+**Bit mapping:**
+
+| `payout_type_bit` | Constant            | Affected payout type |
+|-------------------|---------------------|----------------------|
+| `1`               | `FEE_WAIVER_SINGLE` | `single_payout`      |
+| `2`               | `FEE_WAIVER_BATCH`  | `batch_payout`       |
+
+*Security note:* Monitor for `waived = true` on production deployments — it indicates
+all payouts of that type are fee-free until explicitly cleared.
+
+---
+
 ## 2. bounty-escrow
 
 Source: [`contracts/bounty_escrow/contracts/escrow/src/events.rs`](../../contracts/bounty_escrow/contracts/escrow/src/events.rs)
