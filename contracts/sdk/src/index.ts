@@ -57,6 +57,19 @@ export type {
   WasmHash,
 } from "./governance-client";
 
+export { GrainlifyCoreClient } from "./grainlify-core-client";
+export type {
+  GrainlifyCoreClientConfig,
+  ContractKindName,
+  ConfigSnapshot,
+  ConfigChangeProposal,
+  DeployedContract,
+  SnapshotDiff,
+  NetworkInfo,
+  StorageLayoutReport,
+  TimelockStatus as ConfigChangeTimelockStatus,
+} from "./grainlify-core-client";
+
 export {
   ViewFacadeClient,
   ContractKind,
@@ -96,4 +109,5 @@ export {
   GOVERNANCE_ERROR_MAP,
   PROGRAM_ESCROW_ERROR_MAP,
   CIRCUIT_BREAKER_ERROR_MAP,
+  GRAINLIFY_CORE_ERROR_MAP,
 } from "./errors";

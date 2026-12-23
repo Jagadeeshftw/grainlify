@@ -627,6 +627,20 @@ export const CIRCUIT_BREAKER_ERROR_MAP: Record<number, ContractErrorCode> = {
   1003: ContractErrorCode.INSUFFICIENT_BALANCE,
 };
 
+export const GRAINLIFY_CORE_ERROR_MAP: Record<number, ContractErrorCode> = {
+  1: ContractErrorCode.ALREADY_INITIALIZED,
+  2: ContractErrorCode.NOT_INITIALIZED,
+  3: ContractErrorCode.UNAUTHORIZED,
+  101: ContractErrorCode.GOV_INVALID_THRESHOLD,
+  102: ContractErrorCode.GOV_PROPOSAL_NOT_FOUND,
+  103: ContractErrorCode.NOT_FOUND,
+  104: ContractErrorCode.INVALID_STATE,
+  105: ContractErrorCode.GOV_INVALID_THRESHOLD,
+  106: ContractErrorCode.INVALID_STATE,
+  107: ContractErrorCode.NOT_FOUND,
+  108: ContractErrorCode.INVALID_STATE,
+};
+
 /**
  * Resolve a numeric on-chain error code to a typed ContractError.
  */
@@ -657,6 +671,8 @@ export function parseContractErrorByCode(
         return PROGRAM_ESCROW_ERROR_MAP;
       case "circuit_breaker":
         return CIRCUIT_BREAKER_ERROR_MAP;
+      case "grainlify_core":
+        return GRAINLIFY_CORE_ERROR_MAP;
       default:
         return UNIFIED_ERROR_MAP;
     }
