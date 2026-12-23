@@ -36,10 +36,10 @@ The feature introduces:
 
 ### Fee Calculation
 
-Fees are calculated using the existing `token_math::calculate_fee` function which uses floor rounding:
+Fees are calculated using `fee::calculate_fee` in `contracts/bounty_escrow/contracts/escrow/src/fee.rs`, which uses ceiling rounding:
 
 ```
-fee = floor(amount * fee_rate / BASIS_POINTS)
+fee = ceil(amount * fee_rate / BASIS_POINTS)
 ```
 
 Where:

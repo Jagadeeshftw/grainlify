@@ -135,6 +135,116 @@ fn test_calculate_fee_max_rate() {
     assert_eq!(fee, 500);
 }
 
+// Ported token_math cases: exercise the live fee math with ceiling rounding.
+
+#[test]
+fn test_fee_zero_rate_returns_zero() {
+    assert_eq!(crate::fee::calculate_fee(1_000_000, 0), 0);
+}
+
+#[test]
+fn test_fee_zero_amount_returns_zero() {
+    assert_eq!(crate::fee::calculate_fee(0, 500), 0);
+}
+
+#[test]
+fn test_fee_exact_division_has_no_remainder() {
+    assert_eq!(crate::fee::calculate_fee(10_000, 500), 500);
+}
+
+#[test]
+fn test_fee_ceiling_rounds_fractional_result_up() {
+    // 999 * 100 / 10_000 = 9.99 -> ceil = 10
+    assert_eq!(crate::fee::calculate_fee(999, 100), 10);
+}
+
+#[test]
+fn test_fee_one_basis_point() {
+    assert_eq!(crate::fee::calculate_fee(10_000, 1), 1);
+    // 1 * 1 / 10_000 = 0.0001 -> ceil = 1
+    assert_eq!(crate::fee::calculate_fee(1, 1), 1);
+}
+
+#[test]
+fn test_fee_max_rate() {
+    assert_eq!(crate::fee::calculate_fee(1_000, crate::MAX_FEE_RATE), 500);
+}
+
+#[test]
+fn test_fee_single_unit_amount_rounds_up() {
+    // 1 * 100 / 10_000 = 0.01 -> ceil = 1
+    assert_eq!(crate::fee::calculate_fee(1, 100), 1);
+}
+
+#[test]
+fn test_fee_decimal_scenarios() {
+    // 100 XLM (7 decimals) at 2% = 2 XLM
+    assert_eq!(crate::fee::calculate_fee(100_0000000, 200), 2_0000000);
+    // 100 USDC (6 decimals) at 2% = 2 USDC
+    assert_eq!(crate::fee::calculate_fee(100_000_000, 200), 2_000_000);
+    // 100 tokens (2 decimals) at 3% = 3 tokens
+    assert_eq!(crate::fee::calculate_fee(10_000, 300), 300);
+}
+
+#[test]
+fn test_fee_split_invariant_fee_plus_net_equals_gross() {
+    // 1_001 * 5_000 / 10_000 = 500.5 -> ceil = 501, net = 500
+    let max_rate_fee = crate::fee::calculate_fee(1_001, crate::MAX_FEE_RATE);
+    assert_eq!(max_rate_fee, 501);
+    assert_eq!(1_001 - max_rate_fee, 500);
+
+    for (amount, rate) in [
+        (10_000_i128, 500_i128),
+        (999, 100),
+        (5_000, 0),
+        (1_001, crate::MAX_FEE_RATE),
+        (997, 333),
+        (1_000_000_000_0000000, 250),
+    ] {
+        let fee = crate::fee::calculate_fee(amount, rate);
+        let net = amount - fee;
+        assert_eq!(
+            fee + net,
+            amount,
+            "split invariant failed for amount={amount}, rate={rate}"
+        );
+        assert!(
+            fee >= 0 && net >= 0,
+            "negative split for amount={amount}, rate={rate}"
+        );
+    }
+}
+
+#[test]
+fn test_fee_split_net_never_negative() {
+    for amount in [1_i128, 2, 3, 7, 99, 100, 999, 10_000] {
+        let fee = crate::fee::calculate_fee(amount, crate::MAX_FEE_RATE);
+        let net = amount - fee;
+        assert!(fee >= 0, "negative fee {fee} for amount {amount}");
+        assert!(net >= 0, "negative net {net} for amount {amount}");
+        assert_eq!(fee + net, amount);
+    }
+}
+
+#[test]
+fn test_fee_never_exceeds_amount() {
+    for amount in [1_i128, 2, 3, 7, 99, 100, 999, 10_000, 1_000_000] {
+        let fee = crate::fee::calculate_fee(amount, crate::MAX_FEE_RATE);
+        assert!(fee <= amount, "fee {fee} > amount {amount}");
+    }
+}
+
+#[test]
+fn test_fee_monotonic_with_amount() {
+    let rate = 250_i128;
+    let mut prev = 0_i128;
+    for amount in (0..=10_000_i128).step_by(100) {
+        let fee = crate::fee::calculate_fee(amount, rate);
+        assert!(fee >= prev, "fee decreased at amount {amount}");
+        prev = fee;
+    }
+}
+
 /// `combined_fee_amount` with `fee_enabled = false` is always 0 regardless of
 /// rate — the unit-level form of the kill-switch guarantee.
 #[test]

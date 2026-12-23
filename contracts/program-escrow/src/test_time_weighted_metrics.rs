@@ -27,7 +27,7 @@ fn setup(
     let token_asset = token::StellarAssetClient::new(env, &token_id);
     let program_id = String::from_str(env, "hack-2026");
     client.init_program(&program_id, &admin, &token_id, &admin, &None, &None);
-    client.publish_program(program_id.clone(), admin.clone());
+    client.publish_program(&program_id, &admin);
     if initial_lock > 0 {
         token_asset.mint(&client.address, &initial_lock);
         client.lock_program_funds(&initial_lock);
@@ -68,7 +68,7 @@ fn test_time_weighted_metrics_avg_settlement_time() {
     let recipient = Address::generate(&env);
     let t0 = env.ledger().timestamp();
     env.ledger().set_timestamp(t0 + 3600); // 1 hour later
-    client.single_payout(&recipient, &10_000);
+    client.single_payout(&recipient, &10_000, &None);
     let m = client.get_time_weighted_metrics();
     assert_eq!(m.settlement_count, 1);
     assert!(
@@ -86,10 +86,33 @@ fn test_time_weighted_metrics_evolution_over_activity() {
     let r1 = Address::generate(&env);
     let r2 = Address::generate(&env);
     env.ledger().set_timestamp(env.ledger().timestamp() + 3600);
-    client.single_payout(&r1, &10_000);
-    client.single_payout(&r2, &15_000);
+    client.single_payout(&r1, &10_000, &None);
+    client.single_payout(&r2, &15_000, &None);
     let m = client.get_time_weighted_metrics();
     assert_eq!(m.settlement_count, 2);
     assert!(m.avg_settlement_time_secs > 0);
     assert_eq!(m.lock_count, 1);
+}
+
+#[test]
+fn test_time_weighted_metrics_bucket_rollover_after_24h() {
+    let env = Env::default();
+    let (client, _admin, _token_id) = setup(&env, 100_000);
+    let before = client.get_time_weighted_metrics();
+    assert_eq!(before.lock_count, 1);
+    assert_eq!(before.avg_lock_size, 100_000);
+
+    env.ledger()
+        .set_timestamp(env.ledger().timestamp() + 24 * 3600);
+
+    let rolled = client.get_time_weighted_metrics();
+    assert_eq!(rolled.lock_count, 0);
+    assert_eq!(rolled.avg_lock_size, 0);
+    assert_eq!(rolled.settlement_count, 0);
+    assert_eq!(rolled.avg_settlement_time_secs, 0);
+
+    client.lock_program_funds(&5_000);
+    let after = client.get_time_weighted_metrics();
+    assert_eq!(after.lock_count, 1);
+    assert_eq!(after.avg_lock_size, 5_000);
 }

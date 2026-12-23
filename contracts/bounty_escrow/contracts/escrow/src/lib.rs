@@ -82,15 +82,8 @@ mod test_multi_token_fees;
 mod test_reentrancy_guard;
 #[cfg(test)]
 mod test_reentrancy_malicious_token;
-// #[cfg(test)] mod test_admin_rotation; // pre-existing breakage (#1770): every
-// `env.mock_auths(&[&addr])` call passes a bare `&Address` where the installed
-// soroban-sdk (21.7.7) `Env::mock_auths` requires `&[MockAuth]`; the module has
-// never actually compiled. Excluded here using this file's own established
-// convention for broken test modules (see the block above) rather than
-// rewritten blind, since fixing 11 call sites to the real `MockAuth` API
-// without being able to verify each test's intent risks silently changing
-// what they assert. Out of scope for reentrancy coverage — left for the
-// module's owner to fix and re-enable.
+#[cfg(test)]
+mod test_admin_rotation;
 #[cfg(test)]
 mod event_payload_fixtures;
 #[cfg(test)]
@@ -301,6 +294,18 @@ pub enum Error {
     CallerNotOracle = 65,
     /// This bounty has already been refunded through the oracle path.
     OracleRefundAlreadyProcessed = 66,
+    /// Returned when an operation is attempted before the anti-abuse cooldown expires.
+    CooldownActive = 67,
+    /// Returned when an address exceeds the configured anti-abuse rate limit.
+    RateLimited = 68,
+    /// Returned when accepting an admin transfer with no pending admin set.
+    NoPendingAdmin = 69,
+    /// Returned when accepting an admin transfer before the admin timelock expires.
+    AdminTimelockActive = 70,
+    /// Returned when a required string field or tag is empty.
+    EmptyField = 71,
+    /// Returned when a string field or tag exceeds the maximum allowed length.
+    FieldTooLong = 72,
 }
 
 /// Timelock-specific error aliases.
@@ -1054,7 +1059,11 @@ pub struct Capability {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RefundMode {
+    /// Refunds the entire remaining escrow balance, ignoring `RefundApproval::amount`,
+    /// and transitions the escrow to `EscrowStatus::Refunded` with `remaining_amount == 0`.
     Full,
+    /// Refunds `RefundApproval::amount` from the remaining balance, transitioning to
+    /// `EscrowStatus::PartiallyRefunded` (or `EscrowStatus::Refunded` if `remaining_amount` reaches 0).
     Partial,
 }
 
@@ -1216,15 +1225,15 @@ impl BountyEscrowContract {
         crate::analytics::get_state_snapshot(env)
     }
 
-    pub fn propose_admin(env: Env, new_admin: Address) {
+    pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
         crate::admin::propose_admin(env, new_admin)
     }
 
-    pub fn accept_admin(env: Env) {
+    pub fn accept_admin(env: Env) -> Result<(), Error> {
         crate::admin::accept_admin(env)
     }
 
-    pub fn cancel_admin_transfer(env: Env) {
+    pub fn cancel_admin_transfer(env: Env) -> Result<(), Error> {
         crate::admin::cancel_admin_transfer(env)
     }
 
@@ -1416,15 +1425,15 @@ impl BountyEscrowContract {
         crate::pause_freeze::get_escrow_info(env, bounty_id)
     }
 
-    pub fn get_escrow(env: Env, bounty_id: u64) -> Escrow {
+    pub fn get_escrow(env: Env, bounty_id: u64) -> Result<Escrow, Error> {
         crate::pause_freeze::get_escrow(env, bounty_id)
     }
 
-    pub fn get_refund_history(env: Env, bounty_id: u64) -> Vec<RefundRecord> {
+    pub fn get_refund_history(env: Env, bounty_id: u64) -> Result<Vec<RefundRecord>, Error> {
         crate::pause_freeze::get_refund_history(env, bounty_id)
     }
 
-    pub fn get_balance(env: Env) -> i128 {
+    pub fn get_balance(env: Env) -> Result<i128, Error> {
         crate::pause_freeze::get_balance(env)
     }
 
@@ -3815,6 +3824,8 @@ mod escrow_status_transition_tests {
 // #[cfg(test)] mod test_batch_failure_modes;
 #[cfg(test)]
 mod test_admin_invalid_identifiers;
+#[cfg(test)]
+mod test_batch_failure_semantics;
 #[cfg(test)]
 mod test_batch_lock_funds_soa_boundary;
 #[cfg(test)]

@@ -173,7 +173,10 @@ fn test_get_escrow_summary_is_read_only() {
     // The only auths should be from the facade itself calling the mock,
     // and none of them should be state-mutating functions.
     for (addr, invocation) in auths.iter() {
-        let fn_name = invocation.function.fn_name.to_string();
+        let fn_name = match &invocation.function {
+            AuthorizedFunction::Contract((_, name, _)) => name.to_string(),
+            _ => String::new(),
+        };
         // State-mutating function names that must NEVER appear
         let mutating = [
             "lock", "release", "refund", "set_", "update_", "pause", "unpause", "withdraw",
@@ -206,7 +209,10 @@ fn test_get_escrow_summaries_batch_is_read_only() {
 
     // No mutating calls
     for (_, invocation) in env.auths().iter() {
-        let fn_name = invocation.function.fn_name.to_string();
+        let fn_name = match &invocation.function {
+            AuthorizedFunction::Contract((_, name, _)) => name.to_string(),
+            _ => String::new(),
+        };
         let mutating = [
             "lock", "release", "refund", "set_", "update_", "pause", "unpause",
         ];
@@ -234,7 +240,10 @@ fn test_get_user_portfolio_is_read_only() {
 
     // No mutating calls
     for (_, invocation) in env.auths().iter() {
-        let fn_name = invocation.function.fn_name.to_string();
+        let fn_name = match &invocation.function {
+            AuthorizedFunction::Contract((_, name, _)) => name.to_string(),
+            _ => String::new(),
+        };
         let mutating = [
             "lock", "release", "refund", "set_", "update_", "pause", "unpause",
         ];

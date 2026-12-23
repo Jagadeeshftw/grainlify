@@ -321,12 +321,12 @@ pub fn set_version(env: Env, new_version: u32) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn propose_admin(env: Env, new_admin: Address) {
+pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
     let admin: Address = env
         .storage()
         .instance()
         .get(&DataKey::Admin)
-        .unwrap_or_else(|| panic!("Not initialized"));
+        .ok_or(Error::NotInitialized)?;
     admin.require_auth();
 
     env.storage()
@@ -337,14 +337,15 @@ pub fn propose_admin(env: Env, new_admin: Address) {
         .set(&DataKey::AdminTransferTimestamp, &env.ledger().timestamp());
 
     events::emit_admin_proposed(&env, admin, new_admin);
+    Ok(())
 }
 
-pub fn accept_admin(env: Env) {
+pub fn accept_admin(env: Env) -> Result<(), Error> {
     let pending: Address = env
         .storage()
         .instance()
         .get(&DataKey::PendingAdmin)
-        .unwrap_or_else(|| panic!("No pending admin"));
+        .ok_or(Error::NoPendingAdmin)?;
     pending.require_auth();
 
     let start: u64 = env
@@ -355,14 +356,14 @@ pub fn accept_admin(env: Env) {
     let now = env.ledger().timestamp();
 
     if now < start + ADMIN_TIMELOCK {
-        panic!("Timelock not expired");
+        return Err(Error::AdminTimelockActive);
     }
 
     let old_admin: Address = env
         .storage()
         .instance()
         .get(&DataKey::Admin)
-        .unwrap_or_else(|| panic!("Not initialized"));
+        .ok_or(Error::NotInitialized)?;
 
     env.storage().instance().set(&DataKey::Admin, &pending);
 
@@ -372,14 +373,15 @@ pub fn accept_admin(env: Env) {
         .remove(&DataKey::AdminTransferTimestamp);
 
     events::emit_admin_transferred(&env, old_admin, pending);
+    Ok(())
 }
 
-pub fn cancel_admin_transfer(env: Env) {
+pub fn cancel_admin_transfer(env: Env) -> Result<(), Error> {
     let admin: Address = env
         .storage()
         .instance()
         .get(&DataKey::Admin)
-        .unwrap_or_else(|| panic!("Not initialized"));
+        .ok_or(Error::NotInitialized)?;
     admin.require_auth();
 
     env.storage().instance().remove(&DataKey::PendingAdmin);
@@ -388,6 +390,7 @@ pub fn cancel_admin_transfer(env: Env) {
         .remove(&DataKey::AdminTransferTimestamp);
 
     events::emit_admin_transfer_cancelled_v1(&env, admin);
+    Ok(())
 }
 
 /// Propose a new admin. The current admin remains active until the pending admin

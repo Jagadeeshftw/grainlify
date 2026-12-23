@@ -40,6 +40,75 @@
         { "name": "Open" },
         { "name": "HalfOpen" }
       ]
+    },
+    "IdempotencyRecord": {
+      "kind": "struct",
+      "fields": [
+        { "name": "idempotency_key", "type": "String" },
+        { "name": "operation_type", "type": "Symbol" },
+        { "name": "success", "type": "bool" },
+        { "name": "executed_at", "type": "u64" },
+        { "name": "executor", "type": "Address" },
+        { "name": "program_id", "type": "String" },
+        { "name": "total_amount", "type": "i128" },
+        { "name": "recipient_count", "type": "u32" },
+        { "name": "error_code", "type": "Option<u32>" }
+      ]
+    },
+    "BeneficiarySplit": {
+      "kind": "struct",
+      "fields": [
+        { "name": "recipient", "type": "Address" },
+        { "name": "share_bps", "type": "i128" }
+      ]
+    },
+    "SplitConfig": {
+      "kind": "struct",
+      "fields": [
+        { "name": "program_id", "type": "String" },
+        { "name": "beneficiaries", "type": "Vec<BeneficiarySplit>" },
+        { "name": "active", "type": "bool" }
+      ]
+    },
+    "SplitPayoutResult": {
+      "kind": "struct",
+      "fields": [
+        { "name": "total_distributed", "type": "i128" },
+        { "name": "recipient_count", "type": "u32" },
+        { "name": "remaining_balance", "type": "i128" }
+      ]
+    },
+    "ClaimStatus": {
+      "kind": "enum",
+      "variants": [
+        { "name": "Pending" },
+        { "name": "Completed" },
+        { "name": "Cancelled" },
+        { "name": "Expired" }
+      ]
+    },
+    "ClaimRecord": {
+      "kind": "struct",
+      "fields": [
+        { "name": "claim_id", "type": "u64" },
+        { "name": "program_id", "type": "String" },
+        { "name": "recipient", "type": "Address" },
+        { "name": "amount", "type": "i128" },
+        { "name": "claim_deadline", "type": "u64" },
+        { "name": "created_at", "type": "u64" },
+        { "name": "status", "type": "ClaimStatus" }
+      ]
+    },
+    "BatchReceipt": {
+      "kind": "struct",
+      "fields": [
+        { "name": "version", "type": "u32" },
+        { "name": "batch_id", "type": "u64" },
+        { "name": "merkle_root", "type": "BytesN<32>" },
+        { "name": "total_amount", "type": "i128" },
+        { "name": "recipient_count", "type": "u32" },
+        { "name": "timestamp", "type": "u64" }
+      ]
     }
   },
   "entrypoints": [
@@ -320,6 +389,141 @@
       "parameters": [
         { "name": "program_id", "type": "String" },
         { "name": "status", "type": "ProgramStatus" }
+      ]
+    },
+    {
+      "name": "single_payout_idempotent",
+      "description": "Execute a single payout guarded by an optional idempotency key; replays return the current program state.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "recipient", "type": "Address" },
+        { "name": "amount", "type": "i128" },
+        { "name": "idempotency_key", "type": "Option<String>" }
+      ]
+    },
+    {
+      "name": "batch_payout_idempotent",
+      "description": "Execute a batch payout guarded by an idempotency key; replays return the current program state.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "idempotency_key", "type": "String" },
+        { "name": "recipients", "type": "Vec<Address>" },
+        { "name": "amounts", "type": "Vec<i128>" }
+      ]
+    },
+    {
+      "name": "get_idempotency_key_status",
+      "description": "Return the stored idempotency record for a key, or None if the key has not been used.",
+      "readOnly": true,
+      "parameters": [
+        { "name": "idempotency_key", "type": "String" }
+      ]
+    },
+    {
+      "name": "set_split_config",
+      "description": "Set or replace the payout split configuration for a program.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "program_id", "type": "String" },
+        { "name": "beneficiaries", "type": "Vec<BeneficiarySplit>" }
+      ]
+    },
+    {
+      "name": "get_split_config",
+      "description": "Return the split configuration for a program, or None if not set.",
+      "readOnly": true,
+      "parameters": [
+        { "name": "program_id", "type": "String" }
+      ]
+    },
+    {
+      "name": "disable_split_config",
+      "description": "Disable the split configuration for a program.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "program_id", "type": "String" }
+      ]
+    },
+    {
+      "name": "execute_split_payout",
+      "description": "Distribute a total amount across the active split configuration.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "program_id", "type": "String" },
+        { "name": "total_amount", "type": "i128" }
+      ]
+    },
+    {
+      "name": "preview_split",
+      "description": "Preview the per-beneficiary amounts a split payout would distribute.",
+      "readOnly": true,
+      "parameters": [
+        { "name": "program_id", "type": "String" },
+        { "name": "total_amount", "type": "i128" }
+      ]
+    },
+    {
+      "name": "create_pending_claim",
+      "description": "Reserve escrowed funds for a recipient-controlled claim and return the new claim ID.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "program_id", "type": "String" },
+        { "name": "recipient", "type": "Address" },
+        { "name": "amount", "type": "i128" },
+        { "name": "claim_deadline", "type": "u64" }
+      ]
+    },
+    {
+      "name": "execute_claim",
+      "description": "Execute a pending claim and transfer its reserved funds to the recipient.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "program_id", "type": "String" },
+        { "name": "claim_id", "type": "u64" },
+        { "name": "recipient", "type": "Address" }
+      ]
+    },
+    {
+      "name": "cancel_claim",
+      "description": "Cancel a pending claim and return its reserved amount to escrow.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "program_id", "type": "String" },
+        { "name": "claim_id", "type": "u64" },
+        { "name": "admin", "type": "Address" }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "description": "Return a stored claim record by program and claim ID.",
+      "readOnly": true,
+      "parameters": [
+        { "name": "program_id", "type": "String" },
+        { "name": "claim_id", "type": "u64" }
+      ]
+    },
+    {
+      "name": "get_claim_window",
+      "description": "Return the configured default claim window duration in seconds.",
+      "readOnly": true,
+      "parameters": []
+    },
+    {
+      "name": "batch_payout_with_receipt",
+      "description": "Execute a batch payout and store a batch receipt anchored to a Merkle root.",
+      "readOnly": false,
+      "parameters": [
+        { "name": "recipients", "type": "Vec<Address>" },
+        { "name": "amounts", "type": "Vec<i128>" },
+        { "name": "merkle_root", "type": "BytesN<32>" }
+      ]
+    },
+    {
+      "name": "get_batch_receipt",
+      "description": "Return a stored batch receipt by receipt ID, or None if not found.",
+      "readOnly": true,
+      "parameters": [
+        { "name": "receipt_id", "type": "u64" }
       ]
     }
   ]

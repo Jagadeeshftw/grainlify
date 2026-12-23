@@ -1363,6 +1363,20 @@ pub const TOKEN_ALLOWLIST_SCHEMA_VERSION_V1: u32 = 1;
 /// This prevents overflow in normalization arithmetic.
 pub const MAX_TOKEN_DECIMALS: u32 = 18;
 
+/// Storage slots for time-weighted average (TWA) metrics.
+///
+/// Kept as a nested key type because [`DataKey`] is already at the
+/// 50-case `ScSpecUdtUnionCaseV0` ceiling; exposing one shared `DataKey::Twa`
+/// variant keeps existing discriminants stable and within the limit.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TwaStorageKey {
+    /// Timestamp of the most recent successful lock.
+    TwaLastLock,
+    /// Hourly aggregate bucket at `period_id % 24`.
+    TwaBucket(u32),
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DataKey {
@@ -1453,6 +1467,21 @@ pub enum DataKey {
     /// `ScSpecUdtUnionCaseV0` ceiling, so every facet shares this single
     /// variant instead of adding one variant per facet.
     MetadataFacetIndex(Symbol, String),
+    /// Time-weighted average metrics storage (last lock timestamp and 24
+    /// hourly buckets), nested to stay within the `DataKey` union-case cap.
+    Twa(TwaStorageKey),
+}
+
+impl DataKey {
+    /// Storage key for the last lock timestamp.
+    #[allow(non_upper_case_globals)]
+    pub const TwaLastLock: DataKey = DataKey::Twa(TwaStorageKey::TwaLastLock);
+
+    /// Storage key for TWA bucket `index` (`period_id % 24`).
+    #[allow(non_snake_case)]
+    pub fn TwaBucket(index: u32) -> DataKey {
+        DataKey::Twa(TwaStorageKey::TwaBucket(index))
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1871,6 +1900,38 @@ pub struct ProgramAggregateStats {
     pub payout_count: u32,
     pub scheduled_count: u32,
     pub released_count: u32,
+}
+
+/// Aggregates for a single hourly TWA bucket.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TwaBucket {
+    /// Hourly period identifier (`ledger_timestamp / 3600`).
+    pub period_id: u64,
+    /// Sum of lock amounts recorded in this bucket.
+    pub sum_lock_amount: i128,
+    /// Number of lock operations recorded in this bucket.
+    pub lock_count: u64,
+    /// Sum of settlement times (seconds) recorded in this bucket.
+    pub sum_settlement_time: u64,
+    /// Number of payouts recorded in this bucket.
+    pub settlement_count: u64,
+}
+
+/// Time-weighted average metrics over the rolling 24-hour window.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TimeWeightedMetrics {
+    /// Length of the rolling window in seconds (24 * 3600).
+    pub window_secs: u64,
+    /// Average lock size in the window (0 when there are no locks).
+    pub avg_lock_size: i128,
+    /// Average settlement time in seconds (0 when there are no payouts).
+    pub avg_settlement_time_secs: u64,
+    /// Number of lock operations in the window.
+    pub lock_count: u64,
+    /// Number of payouts in the window.
+    pub settlement_count: u64,
 }
 
 #[contracttype]
