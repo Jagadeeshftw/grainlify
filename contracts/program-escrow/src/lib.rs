@@ -8176,7 +8176,6 @@ mod test_set_paused_auth;
 #[cfg(any())]
 mod test_batch_receipts;
 #[cfg(test)]
-#[cfg(any())]
 mod test_event_ordering;
 #[cfg(test)]
 mod test_rbac;
@@ -8189,5 +8188,4 @@ mod release_schedule_host;
 mod test_event_schema;
 
 #[cfg(test)]
-#[cfg(any())] // pre-existing breakage: arg-count drift and Vec::unwrap misuse
 mod recipient_index_tests;
