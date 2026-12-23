@@ -27,14 +27,14 @@
     "payout_release_escrow60": {
       "operation": "payout",
       "description": "release_funds for escrow #60 on mature index with router",
-      "cpu": 1303289,
-      "mem": 342322
+      "cpu": 1564530,
+      "mem": 425377
     },
     "payout_refund_escrow60_deadline": {
       "operation": "payout",
       "description": "refund for escrow #60 after deadline expiration",
-      "cpu": 2688146,
-      "mem": 479774
+      "cpu": 2948761,
+      "mem": 563795
     },
     "payout_partial_release_5k_from_escrow60": {
       "operation": "payout",

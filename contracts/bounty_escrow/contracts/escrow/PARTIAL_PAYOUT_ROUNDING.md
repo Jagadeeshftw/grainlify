@@ -60,14 +60,14 @@ Partial releases never create or destroy tokens:
 
 ## Fee Calculations
 
-Fee calculations (when applicable) use floor division:
+Fee calculations (when applicable) use ceiling division:
 
 ```
-fee = (amount * fee_basis_points) / 10_000
+fee = ceil(amount * fee_basis_points / 10_000)
 ```
 
 This means:
-- Fees are rounded down to the nearest integer
+- Fees are rounded up to the nearest integer, so a non-zero rate always charges at least 1 unit
 - The remainder stays with the recipient
 - Fee rounding is handled separately from partial payout logic
 

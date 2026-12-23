@@ -76,22 +76,6 @@ fn test_batch_initialize_programs_duplicate_id_err() {
 // EXTENDED TESTS FOR batch_initialize_programs
 // =============================================================================
 
-/// Helper: build a deterministic program ID for large-batch tests.
-fn make_program_id(env: &Env, index: u32) -> String {
-    let mut buf = [b'p', b'-', b'0', b'0', b'0', b'0', b'0'];
-    let mut n = index;
-    let mut pos = 6usize;
-    loop {
-        buf[pos] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 || pos == 2 {
-            break;
-        }
-        pos -= 1;
-    }
-    String::from_str(env, core::str::from_utf8(&buf).unwrap())
-}
-
 #[test]
 fn test_batch_register_happy_path_five_programs() {
     let env = Env::default();

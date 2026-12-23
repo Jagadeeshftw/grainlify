@@ -109,7 +109,9 @@ no trace.
 `bounty-escrow`'s cap is a ceiling, not a fixed value: an admin can lower the
 effective lock and release caps with `set_batch_size_caps` (never above 20) to
 cut the gas footprint of a single call, and the entry points read the effective
-cap per call via `get_max_batch_size` / `get_max_release_batch_size`.
+cap per call via `get_max_batch_size` (public lock cap) and crate-internal
+`admin::get_max_release_batch_size` (release cap); callers can inspect both
+effective caps together via `get_batch_size_caps`.
 
 `program-escrow`'s 100 is calibrated against Soroban's 100 M instruction
 per-invocation ceiling. That margin is real but **not large** — a full 100-item
@@ -135,16 +137,19 @@ ordering, duplicate detection, the size cap and rollback are identical.
 
 | Condition | Error |
 | --- | --- |
+| contract not initialized | `NotInitialized` |
 | batch empty or above the effective cap | `InvalidBatchSize` |
 | parallel arrays of differing length (SoA) | `BatchSizeMismatch` |
 | same `bounty_id` twice in one batch | `DuplicateBountyId` |
 | `bounty_id` already in storage | `BountyExists` |
-| any element's `amount <= 0` | `InvalidAmount` |
+| any element's `amount <= 0` or total amount overflows `i128` | `InvalidAmount` |
+| depositor blocklisted / not allowlisted (lock) | `ParticipantBlocked` / `ParticipantNotAllowed` |
 | `bounty_id` not found (release) | `BountyNotFound` |
+| escrow or depositor frozen (release) | `EscrowFrozen` / `AddressFrozen` |
 | escrow not `Locked` (release) | `FundsNotLocked` |
 | lock/release paused | `FundsPaused` |
 | contract killed via `set_deprecated` | `ContractDeprecated` |
-| batch cap set above `MAX_BATCH_SIZE` | `InvalidBatchSizeCap` |
+| batch cap set to 0 or above `MAX_BATCH_SIZE` | `InvalidBatchSizeCap` |
 
 `program-escrow` (`BatchError`):
 
@@ -168,7 +173,7 @@ rolls back on panic too, which is exactly what makes these batches atomic.
 
 | Suite | Location | Tests |
 | --- | --- | ---: |
-| `test_batch_failure_semantics` | `contracts/bounty_escrow/contracts/escrow/src/` | 12 |
+| `test_batch_failure_semantics` | `contracts/bounty_escrow/contracts/escrow/src/` | 18 |
 | `test_batch_failure_modes` | same crate | 24 |
 | `test_batch_failure_mode` | same crate | 44 |
 | `test_batch_operations` | `contracts/program-escrow/src/` | 40 |
@@ -176,10 +181,11 @@ rolls back on panic too, which is exactly what makes these batches atomic.
 | `test_program_batch_registration` | same crate | 14 |
 
 `test_batch_failure_semantics` is the one that pins *this document* — the
-all-or-nothing contract across all five `bounty-escrow` entry points, the
-return-value reading, the size boundary, the runtime cap, and the retry
-semantics. The other suites enumerate which error a given malformed batch
-produces.
+all-or-nothing contract across all five `bounty-escrow` entry points (including
+first/middle/last failing-item position rollback for balances, escrow records,
+and indexes), the return-value reading, runtime lock/release cap enforcement,
+and the retry semantics. The other suites enumerate which error a given
+malformed batch produces.
 
 ### Running them
 

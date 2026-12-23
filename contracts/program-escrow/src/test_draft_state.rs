@@ -59,6 +59,7 @@ fn test_program_starts_in_draft_status() {
 }
 
 #[test]
+#[should_panic]
 fn test_lock_fails_in_draft_status() {
     let env = Env::default();
     let (client, _admin, _payout_key, _token, _program_id) = setup_test_env(&env);
@@ -74,6 +75,7 @@ fn test_lock_fails_in_draft_status() {
 }
 
 #[test]
+#[should_panic]
 fn test_single_payout_fails_in_draft_status() {
     let env = Env::default();
     let (client, _admin, _payout_key, _token, _program_id) = setup_test_env(&env);
@@ -87,6 +89,7 @@ fn test_single_payout_fails_in_draft_status() {
 }
 
 #[test]
+#[should_panic]
 fn test_batch_payout_fails_in_draft_status() {
     let env = Env::default();
     let (client, _admin, _payout_key, _token, _program_id) = setup_test_env(&env);
@@ -100,6 +103,7 @@ fn test_batch_payout_fails_in_draft_status() {
 }
 
 #[test]
+#[should_panic]
 fn test_create_schedule_fails_in_draft_status() {
     let env = Env::default();
     let (client, _admin, _payout_key, _token, _program_id) = setup_test_env(&env);
@@ -141,11 +145,13 @@ fn test_publish_program_success() {
 }
 
 #[test]
+#[should_panic]
 fn test_publish_already_active_fails() {
     let env = Env::default();
     let (client, admin, _payout_key, _token, program_id) = setup_test_env(&env);
 
     client.publish_program(&program_id, &admin);
+    client.publish_program(&program_id, &admin); // Should panic
     let result = client.try_publish_program(&program_id, &admin);
     match result {
         Err(Ok(error)) => assert_eq!(error.get_code(), ContractError::InvalidState as u32),

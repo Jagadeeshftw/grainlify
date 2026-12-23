@@ -100,6 +100,44 @@ try {
 }
 ```
 
+### Idempotent Payouts
+
+Pass an idempotency key (1–128 characters: letters, digits, `-`, `_`) so a
+retried payout never pays twice. Reusing a key returns the current program
+state; the key format is validated client-side before any RPC call. Keys
+containing other characters throw a `ContractError` with code
+`ContractErrorCode.IDEMPOTENCY_KEY_INVALID`.
+
+```typescript
+try {
+  const programData = await client.singlePayoutIdempotent(
+    'GRECIPIENT...',
+    1_000_000n,
+    'payout-2026-06-01-alice',
+    sourceKeypair,
+  );
+  console.log('Remaining balance:', programData.remaining_balance);
+} catch (error) {
+  if (error instanceof ContractError) {
+    console.error('Payout failed:', error.code, error.message);
+  }
+}
+
+// Batch payout guarded by a key (replays are safe to retry)
+const batchData = await client.batchPayoutIdempotent(
+  'batch-2026-06-01-run-1',
+  recipients,
+  amounts,
+  sourceKeypair,
+);
+
+// Check whether a key has already been consumed
+const record = await client.getIdempotencyKeyStatus('batch-2026-06-01-run-1');
+if (record?.success) {
+  console.log('Already paid', record.total_amount, 'to', record.recipient_count, 'recipients');
+}
+```
+
 ### Get Program Info
 
 ```typescript
@@ -307,6 +345,45 @@ const portfolio = await escrowView.getUserPortfolio('CBOUNTY_ESCROW_ID...', 'GUS
 const delegates = await escrowView.queryAllDelegates('CPROGRAM_ESCROW_ID...', 'grant-2026');
 const history = await escrowView.queryRecipientHistory('CPROGRAM_ESCROW_ID...', 'grant-2026', 'GUSER...');
 ```
+
+## Spec-Driven Clients
+
+`ContractSpec` encodes Soroban arguments from a checked-in JSON contract spec
+(`src/specs/*.json`). `ProgramEscrowClient` uses `PROGRAM_ESCROW_SPEC` and
+`BountyEscrowClient` uses `BOUNTY_ESCROW_SPEC`; both encode named or positional
+arguments from the spec, validate argument and struct field names, derive
+read-only methods from the spec, and accept a custom `spec` option in their
+configuration. Struct maps are emitted with keys sorted lexicographically, and
+unit enums are encoded as `Vec([Symbol(variant)])`.
+
+```typescript
+import {
+  BOUNTY_ESCROW_SPEC,
+  BountyEscrowClient,
+  ContractSpec,
+} from '@grainlify/contracts-sdk';
+
+const bountyClient = new BountyEscrowClient({
+  contractId: 'YOUR_BOUNTY_ESCROW_CONTRACT_ID',
+  rpcUrl: 'https://soroban-testnet.stellar.org',
+  networkPassphrase: 'Test SDF Network ; September 2015',
+  spec: BOUNTY_ESCROW_SPEC, // optional, this is the default
+});
+
+const args = BOUNTY_ESCROW_SPEC.encodeArgs('approve_refund', {
+  bounty_id: 42n,
+  amount: 500n,
+  recipient: depositorAddress,
+  mode: 'Full',
+});
+```
+
+The bounty spec covers the entrypoints used by `BountyEscrowClient` (`init`,
+`lock_funds`, `batch_lock_funds`, `release_funds`, `partial_release`, `refund`,
+`approve_refund`, `get_escrow_info`, `get_balance`, `get_refund_eligibility`,
+`set_paused`, `get_pause_flags`) and the types they use. A drift test reads the
+Rust contract source and fails when entrypoint parameter names, struct fields
+or enum variants no longer match the spec.
 
 ## Error Handling
 

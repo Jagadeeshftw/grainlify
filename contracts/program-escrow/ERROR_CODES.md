@@ -43,3 +43,33 @@ python3 scripts/check-program-escrow-no-traps.py \
   --fixture scripts/tests/fixtures/program_escrow_unwrap_trap.rs \
   --expect-fail
 ```
+
+## Validation precedence
+
+Pinned by `src/test_deterministic_error_ordering.rs` and
+`src/test_error_discrimination.rs`. Higher rows run first; when two guards are
+violated at once, the higher-precedence error wins.
+
+| Rank | Guard | Error | Entrypoints |
+| --- | --- | --- | --- |
+| 1 | Reentrancy | panic `Reentrancy detected` | `batch_lock`, `batch_release`, `batch_payout*`, `single_payout*`, `trigger_program_releases*` |
+| 2 | Contract/program initialized | `ProgramInitFailed` (100); claim helpers still panic with `"Program not initialized"` | `lock_program_funds*`, admin/config, payouts, schedules, claims |
+| 3 | Program lifecycle (Draft) | `ProgramNotActive` (107) | `batch_payout*`, `single_payout*`, `batch_lock`, `batch_release`, `create_program_release_schedule`, `release_program_schedule_manual`, delegate operations |
+| 4 | Read-only mode | `InvalidState` (14) | `lock_program_funds_v2`, `single_payout_v2`, `batch_lock`, `batch_release` |
+| 5 | Paused / maintenance | `Paused` (3); `BatchError::FundsPaused` (407) | `lock_program_funds*`, `batch_lock`, `batch_release`, `batch_payout*`, `single_payout*`, `create_pending_claim`, `execute_claim`, `cancel_claim` |
+| 6 | Open dispute | `DisputeAlreadyOpen` (600) | `single_payout*`, `batch_payout*` |
+| 7 | Circuit breaker | `CircuitBreakerOpen` (800) | `single_payout*`, `batch_payout*` |
+| 8 | Authorization | `Unauthorized` (1), or a host auth trap | payouts, schedules, delegates, admin/config |
+| 9 | Input validation | `InvalidAmount` (2), `InvalidBatchSize` (302), `BatchError::InvalidBatchSizeProgram` (403), `BatchError::DuplicateProgramId` (402) | `lock_program_funds*`, payouts, schedules, batch APIs, fee config |
+| 10 | Business logic | `SpendLimitExceeded` (904), `InsufficientBalance` (10), fee errors | `single_payout*`, `batch_payout*`, claims, schedule release |
+
+Notes:
+
+- Maintenance mode blocks lock operations through the same `check_paused`
+  path as `lock_paused`, so it returns `Paused` (3).
+- Batch payout length mismatch is rejected as `InvalidAmount` (2) by the input
+  validation guard; empty batches use `InvalidBatchSize` (302).
+- Claim helpers under `src/claim_period.rs` still surface their internal errors
+  as legacy panic strings (`"Claim not found"`, `"Claim expired"`,
+  `"ClaimAlreadyProcessed"`); the typed `Paused` check in `lib.rs` runs before
+  those helpers.

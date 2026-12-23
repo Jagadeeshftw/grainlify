@@ -5,7 +5,7 @@
 > before changing a public function signature, adding or removing a struct field, or reordering
 > enum variants.
 >
-> Last updated: 2026-07-27  
+> Last updated: 2026-12-22  
 > Covers contracts at commit referenced in `contracts/VERSIONS.md`.
 
 ---
@@ -78,7 +78,7 @@ is a **breaking synchronization risk**.
 |---|---|---|---|
 | `PayoutRecord` | `program-escrow/src/lib.rs` | `view-facade/src/lib.rs` (local copy) | 🔴 HIGH — different field sets; view-facade omits `payout_type` |
 | `ProgramDelegateInfo` | `program-escrow/src/lib.rs` | `escrow-view-facade/src/program_escrow_bindings.rs` | 🔴 HIGH — exact mirror; field reorder will silently corrupt |
-| `EscrowStatus` (enum) | `bounty-escrow/contracts/escrow/src/lib.rs` | `escrow-view-facade/src/bounty_escrow_bindings.rs`, `escrow-view-facade/src/lib.rs` (re-exported as local `EscrowStatus`) | 🔴 HIGH — variant order must match exactly |
+| `EscrowStatus` (enum) | `bounty-escrow/contracts/escrow/src/lib.rs` | `escrow-view-facade/src/bounty_escrow_bindings.rs`, `escrow-view-facade/src/lib.rs` (re-exported as local `EscrowStatus`) | 🔴 HIGH — canonical has 5 variants (`Draft` added); facade copies still have 4 and need updating |
 | `EscrowMetadata` | `bounty-escrow/contracts/escrow/src/lib.rs` | `escrow-view-facade/src/bounty_escrow_bindings.rs` | 🔴 HIGH — binding uses subset of fields |
 | `PauseFlags` | `bounty-escrow/contracts/escrow/src/lib.rs` | `escrow-view-facade/src/bounty_escrow_bindings.rs` | 🔴 HIGH — binding copies all fields; `pause_reason` is `Option<String>` |
 | `Escrow` | `bounty-escrow/contracts/escrow/src/lib.rs` | `escrow-view-facade/src/bounty_escrow_bindings.rs` | 🟡 MEDIUM — binding omits optional fields present in canonical |
@@ -104,16 +104,17 @@ the facade's `PayoutRecord` will not have `payout_type`. If the canonical struct
 ```
 Canonical (bounty-escrow)           bounty_escrow_bindings.rs     escrow-view-facade local
 ─────────────────────────           ─────────────────────────     ────────────────────────
-Locked          = 0                 Locked          = 0           Locked          = 0
-Released        = 1                 Released        = 1           Released        = 1
-Refunded        = 2                 Refunded        = 2           Refunded        = 2
-PartiallyRefunded = 3               PartiallyRefunded = 3         PartiallyRefunded = 3
+Draft             = 0               (MISSING)                     (MISSING)
+Locked            = 1               Locked          = 0           Locked          = 0
+Released          = 2               Released        = 1           Released        = 1
+Refunded          = 3               Refunded        = 2           Refunded        = 2
+PartiallyRefunded = 4               PartiallyRefunded = 3         PartiallyRefunded = 3
 ```
 
-Currently in sync. Adding a new variant to canonical (e.g. `Disputed`) is an **additive** change
-only if the facade match arms include a catch-all. Currently they do not — they exhaustively match
-all four variants. Adding a fifth variant to the canonical enum is therefore **breaking** for both
-facade copies until they are updated simultaneously.
+**Drift:** canonical `EscrowStatus` gained `Draft` (conditional refunds), shifting every later
+discriminant by one. The facade copies and their exhaustive `match` arms still assume the old
+four-variant layout, so the facade must be updated in lockstep before it can compile against the
+current canonical enum.
 
 ### 3.3 Detailed Field Diff: ProgramDelegateInfo
 
@@ -317,11 +318,11 @@ within the same PR, or the `query_all_delegates` call will return garbage for th
 | Type | Stability | Notes |
 |---|---|---|
 | `Escrow` | STABLE | Core bounty state. Mirrored in `bounty_escrow_bindings.rs`. Field reorder is breaking. |
-| `EscrowStatus` (enum) | STABLE | 4 variants; exhaustive matches in facade — adding variant is breaking until facades updated. |
+| `EscrowStatus` (enum) | STABLE | 5 variants: Draft=0, Locked=1, Released=2, Refunded=3, PartiallyRefunded=4; facade copies still have 4 variants. |
 | `EscrowMetadata` | STABLE | Mirrored in `bounty_escrow_bindings.rs` (partial copy). |
 | `PauseFlags` | STABLE | Mirrored in `bounty_escrow_bindings.rs`. `pause_reason: Option<String>` is load-bearing. |
 | `EscrowWithId` | EVOLVING | Wrapper used by `query_escrows_by_depositor`; mirrored in binding. |
-| `FeeConfig` | EVOLVING | Fee configuration; separate from program-escrow's `FeeConfig` — different type. |
+| `FeeConfig` | EVOLVING | Fee configuration with fixed fees, `treasury_destinations`, and `distribution_enabled`; separate from program-escrow's `FeeConfig` — different type. |
 | `ClaimRecord` / `ClaimTicket` | EVOLVING | Claim workflow types. |
 | `Capability` / `CapabilityAction` | EVOLVING | Capability-based auth; may gain new action variants. |
 | `SimulationResult` | EVOLVING | Dry-run result. |
@@ -345,9 +346,9 @@ within the same PR, or the `query_all_delegates` call will return garbage for th
 
 | Function | Signature | Stability | Notes |
 |---|---|---|---|
-| `lock_funds` | `(env, bounty_id, depositor, amount, deadline, ...) -> Result<Escrow, Error>` | STABLE | Core lock operation. |
-| `lock_funds_anonymous` | `(env, bounty_id, commitment, amount, deadline, ...) -> Result<AnonymousEscrow, Error>` | EVOLVING | Privacy-preserving lock. |
-| `dry_run_lock` | `(env, bounty_id, ...) -> SimulationResult` | EVOLVING | Dry-run; no state change. |
+| `lock_funds` | `(env, depositor: Address, bounty_id: u64, amount: i128, deadline: u64) -> Result<(), Error>` | STABLE | Core lock operation. |
+| `lock_funds_anonymous` | `(env, depositor: Address, depositor_commitment: BytesN<32>, bounty_id: u64, amount: i128, deadline: u64) -> Result<(), Error>` | EVOLVING | Privacy-preserving lock. |
+| `dry_run_lock` | `(env, depositor: Address, bounty_id: u64, amount: i128, deadline: u64) -> SimulationResult` | EVOLVING | Dry-run; no state change. |
 | `publish` | `(env, bounty_id) -> Result<(), Error>` | STABLE | Makes escrow visible. |
 
 #### Release & Refund
@@ -369,7 +370,7 @@ within the same PR, or the `query_all_delegates` call will return garbage for th
 
 | Function | Signature | Stability | Notes |
 |---|---|---|---|
-| `authorize_claim` | `(env, bounty_id, contributor, amount, ...) -> Result<(), Error>` | EVOLVING | Creates a pending claim. |
+| `authorize_claim` | `(env, bounty_id: u64, recipient: Address, reason: DisputeReason) -> Result<(), Error>` | EVOLVING | Creates a pending claim. |
 | `claim` | `(env, bounty_id) -> Result<(), Error>` | EVOLVING | Contributor executes claim. |
 | `claim_with_capability` | `(env, bounty_id, capability_id) -> Result<(), Error>` | EVOLVING | Capability-gated claim. |
 | `cancel_pending_claim` | `(env, bounty_id) -> Result<(), Error>` | EVOLVING | Admin cancels pending claim. |
@@ -379,7 +380,7 @@ within the same PR, or the `query_all_delegates` call will return garbage for th
 
 | Function | Signature | Stability | Notes |
 |---|---|---|---|
-| `issue_capability` | `(env, bounty_id, action, ...) -> Result<BytesN<32>, Error>` | EVOLVING | Issues a one-time capability token. |
+| `issue_capability` | `(env, owner: Address, holder: Address, action: CapabilityAction, bounty_id: u64, amount_limit: i128, expiry: u64, max_uses: u32) -> Result<BytesN<32>, Error>` | EVOLVING | Issues a capability token. |
 | `revoke_capability` | `(env, capability_id) -> Result<(), Error>` | EVOLVING | Admin revokes a capability. |
 | `get_capability` | `(env, capability_id) -> Result<Capability, Error>` | EVOLVING | Read capability state. |
 
@@ -400,7 +401,7 @@ within the same PR, or the `query_all_delegates` call will return garbage for th
 
 | Function | Signature | Stability | Notes |
 |---|---|---|---|
-| `set_paused` | `(env, lock_paused, release_paused, refund_paused, reason) -> PauseFlags` | STABLE | Mirrored in binding. |
+| `set_paused` | `(env, lock: Option<bool>, release: Option<bool>, refund: Option<bool>, reason: Option<String>) -> Result<(), Error>` | STABLE | Updates `PauseFlags`, mirrored in binding. |
 | `emergency_withdraw` | `(env, target) -> Result<(), Error>` | STABLE | Admin-only; requires lock_paused. |
 | `freeze_escrow` | `(env, bounty_id, reason) -> Result<(), Error>` | EVOLVING | Freeze a specific escrow. |
 | `unfreeze_escrow` | `(env, bounty_id) -> Result<(), Error>` | EVOLVING | |
@@ -429,7 +430,7 @@ within the same PR, or the `query_all_delegates` call will return garbage for th
 | `get_balance` | `(env) -> i128` | STABLE | Contract-level token balance. |
 | `get_archived_escrows` | `(env) -> Vec<u64>` | STABLE | |
 | `get_fee_config` | `(env) -> FeeConfig` | EVOLVING | |
-| `get_refund_eligibility` | `(env, bounty_id) -> ...` | EVOLVING | |
+| `get_refund_eligibility` | `(env, bounty_id) -> (bool, bool, i128, Option<RefundApproval>)` | EVOLVING | |
 | `get_refund_eligibility_view` | `(env, bounty_id) -> RefundEligibilityView` | EVOLVING | |
 | `get_admin_rotation_status` | `(env) -> Option<AdminRotationStatus>` | EVOLVING | |
 

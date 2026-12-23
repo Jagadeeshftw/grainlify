@@ -120,6 +120,32 @@ export enum ContractErrorCode {
   GOV_EXECUTION_DELAY_NOT_MET = "GOV_EXECUTION_DELAY_NOT_MET", // 113
   GOV_PROPOSAL_EXPIRED = "GOV_PROPOSAL_EXPIRED", // 114
 
+  // ── Grainlify Core contract errors ─────────────────────────────────────
+  CORE_ALREADY_INITIALIZED = "CORE_ALREADY_INITIALIZED", // 1
+  CORE_NOT_INITIALIZED = "CORE_NOT_INITIALIZED", // 2
+  CORE_NOT_ADMIN = "CORE_NOT_ADMIN", // 3
+  CORE_THRESHOLD_NOT_MET = "CORE_THRESHOLD_NOT_MET", // 101
+  CORE_PROPOSAL_NOT_FOUND = "CORE_PROPOSAL_NOT_FOUND", // 102
+  CORE_MIGRATION_COMMITMENT_NOT_FOUND =
+    "CORE_MIGRATION_COMMITMENT_NOT_FOUND", // 103
+  CORE_MIGRATION_HASH_MISMATCH = "CORE_MIGRATION_HASH_MISMATCH", // 104
+  CORE_TIMELOCK_DELAY_TOO_HIGH = "CORE_TIMELOCK_DELAY_TOO_HIGH", // 105
+  CORE_SNAPSHOT_RESTORE_ADMIN_PENDING =
+    "CORE_SNAPSHOT_RESTORE_ADMIN_PENDING", // 106
+  CORE_SNAPSHOT_PRUNED = "CORE_SNAPSHOT_PRUNED", // 107
+  CORE_INVALID_PAGINATION = "CORE_INVALID_PAGINATION", // 108
+  CORE_CONFIG_CHANGE_NOT_FOUND = "CORE_CONFIG_CHANGE_NOT_FOUND", // 109
+  CORE_CONFIG_CHANGE_ALREADY_EXECUTED =
+    "CORE_CONFIG_CHANGE_ALREADY_EXECUTED", // 110
+  CORE_CONFIG_CHANGE_CANCELLED = "CORE_CONFIG_CHANGE_CANCELLED", // 111
+  CORE_CONFIG_DELAY_OUT_OF_RANGE = "CORE_CONFIG_DELAY_OUT_OF_RANGE", // 112
+  CORE_CONFIG_SNAPSHOT_NOT_FOUND = "CORE_CONFIG_SNAPSHOT_NOT_FOUND", // 113
+  CORE_CONFIG_CHANGE_DELAY_NOT_MET = "CORE_CONFIG_CHANGE_DELAY_NOT_MET", // 114
+  CORE_RESTORE_NOT_PENDING = "CORE_RESTORE_NOT_PENDING", // 115
+  CORE_RESTORE_SNAPSHOT_MISMATCH = "CORE_RESTORE_SNAPSHOT_MISMATCH", // 116
+  CORE_RESTORE_EXPIRED = "CORE_RESTORE_EXPIRED", // 117
+  CORE_REGISTRY_FULL = "CORE_REGISTRY_FULL", // 118
+
   // ── 200-299: Escrow Errors ─────────────────────────────────────────────
   BOUNTY_EXISTS = "BOUNTY_EXISTS", // 201
   BOUNTY_NOT_FOUND = "BOUNTY_NOT_FOUND", // 202
@@ -175,6 +201,47 @@ export enum ContractErrorCode {
   PROGRAM_DUPLICATE_ID = "PROGRAM_DUPLICATE_ID", // 402
   PROGRAM_INVALID_BATCH_SIZE = "PROGRAM_INVALID_BATCH_SIZE", // 403
 
+  // ── Program Escrow contract-specific codes (see contracts/program-escrow/src/errors.rs)
+  INVALID_PROGRAM_ID = "INVALID_PROGRAM_ID", // 6
+  PROGRAM_NOT_FOUND = "PROGRAM_NOT_FOUND", // 7
+  PROGRAM_ARCHIVED = "PROGRAM_ARCHIVED", // 9
+  INVALID_ADDRESS = "INVALID_ADDRESS", // 13
+  DUPLICATE_ENTRY = "DUPLICATE_ENTRY", // 15
+  ENTRY_NOT_FOUND = "ENTRY_NOT_FOUND", // 16
+  INVALID_CONFIG = "INVALID_CONFIG", // 17
+  RATE_LIMIT_EXCEEDED = "RATE_LIMIT_EXCEEDED", // 18
+  INVALID_PAGINATION_LIMIT = "INVALID_PAGINATION_LIMIT", // 19
+  PAGINATION_LIMIT_EXCEEDS_MAX = "PAGINATION_LIMIT_EXCEEDS_MAX", // 20
+  IDEMPOTENCY_KEY_INVALID = "IDEMPOTENCY_KEY_INVALID", // 21 / 416
+  READ_ONLY_MODE = "READ_ONLY_MODE", // 5
+  PROGRAM_INIT_FAILED = "PROGRAM_INIT_FAILED", // 100
+  NO_AUTHORIZED_PAYOUT_KEY = "NO_AUTHORIZED_PAYOUT_KEY", // 101
+  PROGRAM_NOT_ACTIVE = "PROGRAM_NOT_ACTIVE", // 107
+  FUND_RELEASE_FAILED = "FUND_RELEASE_FAILED", // 201
+  TOKEN_TRANSFER_FAILED = "TOKEN_TRANSFER_FAILED", // 203
+  PAYOUT_FAILED = "PAYOUT_FAILED", // 300
+  BATCH_PAYOUT_FAILED = "BATCH_PAYOUT_FAILED", // 301
+  INVALID_BATCH_SIZE = "INVALID_BATCH_SIZE", // 302
+  DUPLICATE_RECIPIENTS = "DUPLICATE_RECIPIENTS", // 303
+  BATCH_AMOUNTS_MISMATCH = "BATCH_AMOUNTS_MISMATCH", // 304
+  SPLIT_CONFIG_NOT_SET = "SPLIT_CONFIG_NOT_SET", // 305
+  SPLIT_CONFIG_DISABLED = "SPLIT_CONFIG_DISABLED", // 306
+  INVALID_SPLIT_SHARES = "INVALID_SPLIT_SHARES", // 307
+  SPLIT_PAYOUT_FAILED = "SPLIT_PAYOUT_FAILED", // 308
+  INVALID_MERKLE_ROOT = "INVALID_MERKLE_ROOT", // 409
+  BATCH_TOO_LARGE = "BATCH_TOO_LARGE", // 410
+  BATCH_RECEIPT_NOT_FOUND = "BATCH_RECEIPT_NOT_FOUND", // 414
+  IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT", // 415
+  CLAIM_NOT_FOUND = "CLAIM_NOT_FOUND", // 500
+  CLAIM_ALREADY_EXECUTED = "CLAIM_ALREADY_EXECUTED", // 501
+  CLAIM_EXPIRED = "CLAIM_EXPIRED", // 502
+  CLAIM_CREATION_FAILED = "CLAIM_CREATION_FAILED", // 503
+  CLAIM_EXECUTION_FAILED = "CLAIM_EXECUTION_FAILED", // 504
+  CLAIM_CANCELLATION_FAILED = "CLAIM_CANCELLATION_FAILED", // 505
+  INVALID_CLAIM_WINDOW = "INVALID_CLAIM_WINDOW", // 506
+  SPEND_LIMIT_EXCEEDED = "SPEND_LIMIT_EXCEEDED", // 904
+  TOKEN_NOT_IN_ALLOWLIST = "TOKEN_NOT_IN_ALLOWLIST", // 1102
+
   // ── 1000+: Circuit-Breaker ────────────────────────────────────────────
   CIRCUIT_OPEN = "CIRCUIT_OPEN", // 1001
   CIRCUIT_TRANSFER_FAILED = "CIRCUIT_TRANSFER_FAILED", // 1002
@@ -224,6 +291,48 @@ const CONTRACT_ERROR_MESSAGES: Record<ContractErrorCode, string> = {
   [ContractErrorCode.GOV_PROPOSAL_NOT_APPROVED]: "Proposal not approved",
   [ContractErrorCode.GOV_EXECUTION_DELAY_NOT_MET]: "Execution delay not met",
   [ContractErrorCode.GOV_PROPOSAL_EXPIRED]: "Proposal expired",
+
+  // Grainlify Core
+  [ContractErrorCode.CORE_ALREADY_INITIALIZED]:
+    "Grainlify Core is already initialized",
+  [ContractErrorCode.CORE_NOT_INITIALIZED]: "Grainlify Core is not initialized",
+  [ContractErrorCode.CORE_NOT_ADMIN]: "Caller is not the Grainlify Core admin",
+  [ContractErrorCode.CORE_THRESHOLD_NOT_MET]:
+    "Grainlify Core threshold not met",
+  [ContractErrorCode.CORE_PROPOSAL_NOT_FOUND]:
+    "Grainlify Core proposal not found",
+  [ContractErrorCode.CORE_MIGRATION_COMMITMENT_NOT_FOUND]:
+    "Migration commitment not found",
+  [ContractErrorCode.CORE_MIGRATION_HASH_MISMATCH]:
+    "Migration hash does not match the commitment",
+  [ContractErrorCode.CORE_TIMELOCK_DELAY_TOO_HIGH]:
+    "Timelock delay exceeds the permitted maximum",
+  [ContractErrorCode.CORE_SNAPSHOT_RESTORE_ADMIN_PENDING]:
+    "Admin confirmation is pending for snapshot restore",
+  [ContractErrorCode.CORE_SNAPSHOT_PRUNED]:
+    "Snapshot was pruned and is no longer available",
+  [ContractErrorCode.CORE_INVALID_PAGINATION]:
+    "Pagination parameters are invalid",
+  [ContractErrorCode.CORE_CONFIG_CHANGE_NOT_FOUND]:
+    "Config-change proposal not found",
+  [ContractErrorCode.CORE_CONFIG_CHANGE_ALREADY_EXECUTED]:
+    "Config-change proposal already executed",
+  [ContractErrorCode.CORE_CONFIG_CHANGE_CANCELLED]:
+    "Config-change proposal is cancelled",
+  [ContractErrorCode.CORE_CONFIG_DELAY_OUT_OF_RANGE]:
+    "Config-change delay is outside the permitted range",
+  [ContractErrorCode.CORE_CONFIG_SNAPSHOT_NOT_FOUND]:
+    "Configuration snapshot not found",
+  [ContractErrorCode.CORE_CONFIG_CHANGE_DELAY_NOT_MET]:
+    "Config-change timelock has not elapsed",
+  [ContractErrorCode.CORE_RESTORE_NOT_PENDING]:
+    "No admin restore is pending",
+  [ContractErrorCode.CORE_RESTORE_SNAPSHOT_MISMATCH]:
+    "Snapshot ID does not match the pending admin restore",
+  [ContractErrorCode.CORE_RESTORE_EXPIRED]:
+    "Pending admin restore has expired",
+  [ContractErrorCode.CORE_REGISTRY_FULL]:
+    "Deployed-contract registry is full",
 
   // Escrow
   [ContractErrorCode.BOUNTY_EXISTS]: "Bounty with this ID already exists",
@@ -284,6 +393,48 @@ const CONTRACT_ERROR_MESSAGES: Record<ContractErrorCode, string> = {
   [ContractErrorCode.PROGRAM_DUPLICATE_ID]: "Duplicate program ID in batch",
   [ContractErrorCode.PROGRAM_INVALID_BATCH_SIZE]:
     "Invalid batch size for program init",
+  [ContractErrorCode.INVALID_PROGRAM_ID]: "Invalid program ID",
+  [ContractErrorCode.PROGRAM_NOT_FOUND]: "Program not found",
+  [ContractErrorCode.PROGRAM_ARCHIVED]: "Program is archived",
+  [ContractErrorCode.INVALID_ADDRESS]: "Invalid address",
+  [ContractErrorCode.DUPLICATE_ENTRY]: "Duplicate entry",
+  [ContractErrorCode.ENTRY_NOT_FOUND]: "Entry not found",
+  [ContractErrorCode.INVALID_CONFIG]: "Invalid configuration",
+  [ContractErrorCode.RATE_LIMIT_EXCEEDED]: "Rate limit exceeded",
+  [ContractErrorCode.INVALID_PAGINATION_LIMIT]: "Invalid pagination limit",
+  [ContractErrorCode.PAGINATION_LIMIT_EXCEEDS_MAX]:
+    "Pagination limit exceeds maximum",
+  [ContractErrorCode.IDEMPOTENCY_KEY_INVALID]: "Idempotency key format is invalid",
+  [ContractErrorCode.READ_ONLY_MODE]: "Contract is in read-only mode",
+  [ContractErrorCode.PROGRAM_INIT_FAILED]: "Program initialization failed",
+  [ContractErrorCode.NO_AUTHORIZED_PAYOUT_KEY]:
+    "Program has no authorized payout key",
+  [ContractErrorCode.PROGRAM_NOT_ACTIVE]: "Program is not active",
+  [ContractErrorCode.FUND_RELEASE_FAILED]: "Fund release failed",
+  [ContractErrorCode.TOKEN_TRANSFER_FAILED]: "Payout token transfer failed",
+  [ContractErrorCode.PAYOUT_FAILED]: "Payout failed",
+  [ContractErrorCode.BATCH_PAYOUT_FAILED]: "Batch payout failed",
+  [ContractErrorCode.INVALID_BATCH_SIZE]: "Invalid batch size",
+  [ContractErrorCode.DUPLICATE_RECIPIENTS]: "Duplicate recipients in batch",
+  [ContractErrorCode.BATCH_AMOUNTS_MISMATCH]:
+    "Recipients and amounts lengths do not match",
+  [ContractErrorCode.SPLIT_CONFIG_NOT_SET]: "Split config not set",
+  [ContractErrorCode.SPLIT_CONFIG_DISABLED]: "Split config is disabled",
+  [ContractErrorCode.INVALID_SPLIT_SHARES]: "Invalid split shares",
+  [ContractErrorCode.SPLIT_PAYOUT_FAILED]: "Split payout failed",
+  [ContractErrorCode.INVALID_MERKLE_ROOT]: "Invalid Merkle root",
+  [ContractErrorCode.BATCH_TOO_LARGE]: "Batch too large",
+  [ContractErrorCode.BATCH_RECEIPT_NOT_FOUND]: "Batch receipt not found",
+  [ContractErrorCode.IDEMPOTENCY_KEY_CONFLICT]: "Idempotency key conflict",
+  [ContractErrorCode.CLAIM_NOT_FOUND]: "Claim not found",
+  [ContractErrorCode.CLAIM_ALREADY_EXECUTED]: "Claim already processed",
+  [ContractErrorCode.CLAIM_EXPIRED]: "Claim has expired",
+  [ContractErrorCode.CLAIM_CREATION_FAILED]: "Claim creation failed",
+  [ContractErrorCode.CLAIM_EXECUTION_FAILED]: "Claim execution failed",
+  [ContractErrorCode.CLAIM_CANCELLATION_FAILED]: "Claim cancellation failed",
+  [ContractErrorCode.INVALID_CLAIM_WINDOW]: "Invalid claim window",
+  [ContractErrorCode.SPEND_LIMIT_EXCEEDED]: "Program spend limit exceeded",
+  [ContractErrorCode.TOKEN_NOT_IN_ALLOWLIST]: "Token not in allowlist",
 
   // Circuit Breaker
   [ContractErrorCode.CIRCUIT_OPEN]: "Circuit breaker is open",
@@ -448,6 +599,12 @@ export const BOUNTY_ESCROW_ERROR_MAP: Record<number, ContractErrorCode> = {
   64: ContractErrorCode.INVALID_STATE, // OracleNotConfigured
   65: ContractErrorCode.UNAUTHORIZED, // CallerNotOracle
   66: ContractErrorCode.INVALID_STATE, // OracleRefundAlreadyProcessed
+  67: ContractErrorCode.INVALID_STATE, // CooldownActive
+  68: ContractErrorCode.INVALID_STATE, // RateLimited
+  69: ContractErrorCode.INVALID_STATE, // NoPendingAdmin
+  70: ContractErrorCode.INVALID_STATE, // AdminTimelockActive
+  71: ContractErrorCode.INVALID_STATE, // EmptyField
+  72: ContractErrorCode.INVALID_STATE, // FieldTooLong
   201: ContractErrorCode.BOUNTY_EXISTS,
   202: ContractErrorCode.BOUNTY_NOT_FOUND,
   203: ContractErrorCode.BOUNTY_FUNDS_NOT_LOCKED,
@@ -480,10 +637,98 @@ export const GOVERNANCE_ERROR_MAP: Record<number, ContractErrorCode> = {
   105: ContractErrorCode.ALREADY_INITIALIZED,
 };
 
+export const PROGRAM_ESCROW_ERROR_MAP: Record<number, ContractErrorCode> = {
+  1: ContractErrorCode.UNAUTHORIZED,
+  2: ContractErrorCode.INVALID_AMOUNT,
+  3: ContractErrorCode.PAUSED,
+  4: ContractErrorCode.MAINTENANCE_MODE,
+  5: ContractErrorCode.READ_ONLY_MODE,
+  6: ContractErrorCode.INVALID_PROGRAM_ID,
+  7: ContractErrorCode.PROGRAM_NOT_FOUND,
+  8: ContractErrorCode.PROGRAM_ALREADY_EXISTS,
+  9: ContractErrorCode.PROGRAM_ARCHIVED,
+  10: ContractErrorCode.INSUFFICIENT_BALANCE,
+  11: ContractErrorCode.OVERFLOW,
+  12: ContractErrorCode.UNDERFLOW,
+  13: ContractErrorCode.INVALID_ADDRESS,
+  14: ContractErrorCode.INVALID_STATE,
+  15: ContractErrorCode.DUPLICATE_ENTRY,
+  16: ContractErrorCode.ENTRY_NOT_FOUND,
+  17: ContractErrorCode.INVALID_CONFIG,
+  18: ContractErrorCode.RATE_LIMIT_EXCEEDED,
+  19: ContractErrorCode.INVALID_PAGINATION_LIMIT,
+  20: ContractErrorCode.PAGINATION_LIMIT_EXCEEDS_MAX,
+  21: ContractErrorCode.IDEMPOTENCY_KEY_INVALID,
+  100: ContractErrorCode.PROGRAM_INIT_FAILED,
+  101: ContractErrorCode.NO_AUTHORIZED_PAYOUT_KEY,
+  107: ContractErrorCode.PROGRAM_NOT_ACTIVE,
+  201: ContractErrorCode.FUND_RELEASE_FAILED,
+  203: ContractErrorCode.TOKEN_TRANSFER_FAILED,
+  300: ContractErrorCode.PAYOUT_FAILED,
+  301: ContractErrorCode.BATCH_PAYOUT_FAILED,
+  302: ContractErrorCode.INVALID_BATCH_SIZE,
+  303: ContractErrorCode.DUPLICATE_RECIPIENTS,
+  304: ContractErrorCode.BATCH_AMOUNTS_MISMATCH,
+  305: ContractErrorCode.SPLIT_CONFIG_NOT_SET,
+  306: ContractErrorCode.SPLIT_CONFIG_DISABLED,
+  307: ContractErrorCode.INVALID_SPLIT_SHARES,
+  308: ContractErrorCode.SPLIT_PAYOUT_FAILED,
+  409: ContractErrorCode.INVALID_MERKLE_ROOT,
+  410: ContractErrorCode.BATCH_TOO_LARGE,
+  414: ContractErrorCode.BATCH_RECEIPT_NOT_FOUND,
+  415: ContractErrorCode.IDEMPOTENCY_KEY_CONFLICT,
+  416: ContractErrorCode.IDEMPOTENCY_KEY_INVALID,
+  500: ContractErrorCode.CLAIM_NOT_FOUND,
+  501: ContractErrorCode.CLAIM_ALREADY_EXECUTED,
+  502: ContractErrorCode.CLAIM_EXPIRED,
+  503: ContractErrorCode.CLAIM_CREATION_FAILED,
+  504: ContractErrorCode.CLAIM_EXECUTION_FAILED,
+  505: ContractErrorCode.CLAIM_CANCELLATION_FAILED,
+  506: ContractErrorCode.INVALID_CLAIM_WINDOW,
+  904: ContractErrorCode.SPEND_LIMIT_EXCEEDED,
+  1102: ContractErrorCode.TOKEN_NOT_IN_ALLOWLIST,
+export const GRAINLIFY_CORE_ERROR_MAP: Record<number, ContractErrorCode> = {
+  1: ContractErrorCode.CORE_ALREADY_INITIALIZED,
+  2: ContractErrorCode.CORE_NOT_INITIALIZED,
+  3: ContractErrorCode.CORE_NOT_ADMIN,
+  101: ContractErrorCode.CORE_THRESHOLD_NOT_MET,
+  102: ContractErrorCode.CORE_PROPOSAL_NOT_FOUND,
+  103: ContractErrorCode.CORE_MIGRATION_COMMITMENT_NOT_FOUND,
+  104: ContractErrorCode.CORE_MIGRATION_HASH_MISMATCH,
+  105: ContractErrorCode.CORE_TIMELOCK_DELAY_TOO_HIGH,
+  106: ContractErrorCode.CORE_SNAPSHOT_RESTORE_ADMIN_PENDING,
+  107: ContractErrorCode.CORE_SNAPSHOT_PRUNED,
+  108: ContractErrorCode.CORE_INVALID_PAGINATION,
+  109: ContractErrorCode.CORE_CONFIG_CHANGE_NOT_FOUND,
+  110: ContractErrorCode.CORE_CONFIG_CHANGE_ALREADY_EXECUTED,
+  111: ContractErrorCode.CORE_CONFIG_CHANGE_CANCELLED,
+  112: ContractErrorCode.CORE_CONFIG_DELAY_OUT_OF_RANGE,
+  113: ContractErrorCode.CORE_CONFIG_SNAPSHOT_NOT_FOUND,
+  114: ContractErrorCode.CORE_CONFIG_CHANGE_DELAY_NOT_MET,
+  115: ContractErrorCode.CORE_RESTORE_NOT_PENDING,
+  116: ContractErrorCode.CORE_RESTORE_SNAPSHOT_MISMATCH,
+  117: ContractErrorCode.CORE_RESTORE_EXPIRED,
+  118: ContractErrorCode.CORE_REGISTRY_FULL,
+};
+
 export const CIRCUIT_BREAKER_ERROR_MAP: Record<number, ContractErrorCode> = {
   1001: ContractErrorCode.CIRCUIT_OPEN,
   1002: ContractErrorCode.CIRCUIT_TRANSFER_FAILED,
   1003: ContractErrorCode.INSUFFICIENT_BALANCE,
+};
+
+export const GRAINLIFY_CORE_ERROR_MAP: Record<number, ContractErrorCode> = {
+  1: ContractErrorCode.ALREADY_INITIALIZED,
+  2: ContractErrorCode.NOT_INITIALIZED,
+  3: ContractErrorCode.UNAUTHORIZED,
+  101: ContractErrorCode.GOV_INVALID_THRESHOLD,
+  102: ContractErrorCode.GOV_PROPOSAL_NOT_FOUND,
+  103: ContractErrorCode.NOT_FOUND,
+  104: ContractErrorCode.INVALID_STATE,
+  105: ContractErrorCode.GOV_INVALID_THRESHOLD,
+  106: ContractErrorCode.INVALID_STATE,
+  107: ContractErrorCode.NOT_FOUND,
+  108: ContractErrorCode.INVALID_STATE,
 };
 
 /**
@@ -512,8 +757,14 @@ export function parseContractErrorByCode(
         return BOUNTY_ESCROW_ERROR_MAP;
       case "governance":
         return GOVERNANCE_ERROR_MAP;
+      case "program_escrow":
+        return PROGRAM_ESCROW_ERROR_MAP;
+      case "grainlify_core":
+        return GRAINLIFY_CORE_ERROR_MAP;
       case "circuit_breaker":
         return CIRCUIT_BREAKER_ERROR_MAP;
+      case "grainlify_core":
+        return GRAINLIFY_CORE_ERROR_MAP;
       default:
         return UNIFIED_ERROR_MAP;
     }
@@ -545,7 +796,10 @@ export function createContractError(
   return new ContractError(message, errorCode);
 }
 
-export function parseContractError(error: any): ContractError {
+export function parseContractError(
+  error: any,
+  contract?: string,
+): ContractError {
   const errorMessage =
     error?.message || error?.toString() || "Unknown contract error";
 
@@ -567,9 +821,12 @@ export function parseContractError(error: any): ContractError {
 
   // Tertiary: numeric code embedded in Soroban host error string
   if (errorMessage.includes("Error(Contract, ")) {
-    const match = errorMessage.match(/Error\(Contract, (\d+)\)/);
+    const match = errorMessage.match(/Error\(Contract, #?(\d+)\)/);
     if (match) {
-      return resolveContractError(parseInt(match[1], 10));
+      const code = parseInt(match[1], 10);
+      return contract
+        ? parseContractErrorByCode(code, contract)
+        : resolveContractError(code);
     }
   }
 

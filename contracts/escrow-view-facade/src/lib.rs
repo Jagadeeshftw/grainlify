@@ -144,9 +144,7 @@ impl EscrowViewFacade {
 
 #[cfg(test)]
 mod test;
-#[cfg(any())]
-// TODO(ci): re-enable — legacy unit module no longer compiles against the current escrow-view-facade/bounty-escrow API; it blocks `cargo llvm-cov --workspace` in Contract Coverage
+#[cfg(test)]
 mod test_cross_contract_safety;
-#[cfg(any())]
-// TODO(ci): re-enable — legacy unit module no longer compiles against the current escrow-view-facade/bounty-escrow API; it blocks `cargo llvm-cov --workspace` in Contract Coverage
+#[cfg(test)]
 mod test_query_adapters;

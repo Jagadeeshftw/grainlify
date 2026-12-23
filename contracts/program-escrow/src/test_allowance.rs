@@ -25,6 +25,21 @@ fn setup_allowance_env<'a>(
     let token_client = soroban_sdk::token::Client::new(env, &token_address);
 
     let contract_id = env.register_contract(None, ProgramEscrowContract);
+    let client = ProgramEscrowContractClient::new(&env, &contract_id);
+
+    let program_id = String::from_str(&env, "prog_allowance");
+    let creator = Address::generate(&env);
+    let depositor = Address::generate(&env);
+
+    client.initialize_program(
+        &program_id,
+        &admin,
+        &token_address,
+        &creator,
+        &None,
+        &None,
+    );
+    client.publish_program(&program_id, &admin);
     let client = ProgramEscrowContractClient::new(env, &contract_id);
 
     let program_id = String::from_str(env, "prog_allowance");
