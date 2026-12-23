@@ -35,10 +35,11 @@ These steps specifically validate test fixture stability and gas budget enforcem
 cargo test test_gas_budget -- --nocapture
 
 # Run all gas profiling tests (deterministic measurement verification)
-cargo test gas_profile -- --nocapture --test-threads=1
+# The profiler tests are #[ignore], so --ignored is required.
+cargo test gas_profile -- --ignored --nocapture --test-threads=1
 
 # Run the consolidated scaling summary
-cargo test gas_profile_scaling_summary -- --nocapture
+cargo test gas_profile_scaling_summary -- --ignored --nocapture
 
 # Verify advisory status production-gap tests
 cargo test test_advisory_status -- --nocapture

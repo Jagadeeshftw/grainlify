@@ -62,7 +62,10 @@ pub(crate) fn lock_funds_logic(
     // 4. Participant filtering and rate limiting
     crate::participant_filter::check_participant_filter(&env, depositor.clone())?;
     soroban_sdk::log!(&env, "start lock_funds");
-    anti_abuse::check_rate_limit(&env, depositor.clone());
+    if let Err(err) = anti_abuse::check_rate_limit(&env, depositor.clone()) {
+        reentrancy_guard::release(&env);
+        return Err(err);
+    }
     soroban_sdk::log!(&env, "rate limit ok");
 
     let _start = env.ledger().timestamp();
@@ -645,7 +648,10 @@ pub fn lock_funds_anonymous(
     }
 
     // 4. Rate limiting
-    anti_abuse::check_rate_limit(&env, depositor.clone());
+    if let Err(err) = anti_abuse::check_rate_limit(&env, depositor.clone()) {
+        reentrancy_guard::release(&env);
+        return Err(err);
+    }
 
     // 5. Authorization
     depositor.require_auth();
@@ -958,6 +964,7 @@ pub fn batch_lock_funds(env: Env, items: Vec<LockFundsItem>) -> Result<u32, Erro
         let timestamp = env.ledger().timestamp();
 
         // Validate all items before processing (all-or-nothing approach)
+        let mut total_amount: i128 = 0;
         for item in items.iter() {
             // Participant filtering (blocklist-only / allowlist-only / disabled)
             crate::participant_filter::check_participant_filter(&env, item.depositor.clone())?;
@@ -989,6 +996,10 @@ pub fn batch_lock_funds(env: Env, items: Vec<LockFundsItem>) -> Result<u32, Erro
                 reentrancy_guard::release(&env);
                 return Err(Error::DuplicateBountyId);
             }
+
+            total_amount = total_amount
+                .checked_add(item.amount)
+                .ok_or(Error::InvalidAmount)?;
         }
 
         let ordered_items = crate::admin::order_batch_lock_items(&env, &items);
@@ -1018,7 +1029,7 @@ pub fn batch_lock_funds(env: Env, items: Vec<LockFundsItem>) -> Result<u32, Erro
             // semantics (batching must not bypass the anti-abuse quota). Runs
             // after validation so contract errors keep precedence and the
             // quota is only consumed when the lock actually executes.
-            anti_abuse::check_rate_limit(&env, item.depositor.clone());
+            anti_abuse::check_rate_limit(&env, item.depositor.clone())?;
 
             let escrow = Escrow {
                 depositor: item.depositor.clone(),
@@ -1085,10 +1096,7 @@ pub fn batch_lock_funds(env: Env, items: Vec<LockFundsItem>) -> Result<u32, Erro
             BatchFundsLocked {
                 version: EVENT_VERSION_V2,
                 count: locked_count,
-                total_amount: ordered_items
-                    .iter()
-                    .try_fold(0i128, |acc, i| acc.checked_add(i.amount))
-                    .unwrap(),
+                total_amount,
                 timestamp,
                 correlation_id: None,
             },
@@ -1096,19 +1104,29 @@ pub fn batch_lock_funds(env: Env, items: Vec<LockFundsItem>) -> Result<u32, Erro
         Ok(locked_count)
     })();
 
+    let locked_count = match result {
+        Ok(count) => count,
+        Err(err) => {
+            reentrancy_guard::release(&env);
+            return Err(err);
+        }
+    };
+
     #[cfg(any(test, feature = "testutils"))]
-    if result.is_ok() {
+    {
         let gas_cfg = gas_budget::get_config(&env);
-        gas_budget::check(
+        if let Err(err) = gas_budget::check(
             &env,
             symbol_short!("b_lock"),
             &gas_cfg.batch_lock,
             &gas_snapshot,
             gas_cfg.enforce,
-        )?;
+        ) {
+            reentrancy_guard::release(&env);
+            return Err(err);
+        }
     }
 
-    let locked_count = result?;
     multitoken_invariants::assert_after_lock(&env);
     reentrancy_guard::release(&env);
     Ok(locked_count)

@@ -19,7 +19,7 @@
 use super::*;
 use soroban_sdk::{
     testutils::{Address as _, Events, Ledger},
-    token, vec, Address, Env, String, TryFromVal,
+    token, vec, Address, Env, Error, String, TryFromVal,
 };
 
 // ---------------------------------------------------------------------------
@@ -50,7 +50,7 @@ fn setup(
 
     let program_id = String::from_str(env, "dispute-test-program");
     client.init_program(&program_id, &admin, &token_id, &admin, &None, &None);
-    client.publish_program(&program_id);
+    client.publish_program(&program_id, &admin);
 
     if fund_amount > 0 {
         token_sac.mint(&contract_id, &fund_amount);
@@ -132,7 +132,6 @@ fn test_open_dispute_persists_via_get_dispute() {
 // ---------------------------------------------------------------------------
 
 #[test]
-#[should_panic(expected = "Payout blocked: dispute open")]
 fn test_open_dispute_blocks_single_payout() {
     let env = Env::default();
     let (client, _admin, _token) = setup(&env, 1_000);
@@ -140,11 +139,14 @@ fn test_open_dispute_blocks_single_payout() {
     client.open_dispute(&String::from_str(&env, "hold"));
 
     let recipient = Address::generate(&env);
-    client.single_payout(&recipient, &500);
+    let res = client.try_single_payout(&recipient, &500, &None);
+    assert!(
+        matches!(res, Err(Ok(e)) if e == Error::from_contract_error(ContractError::DisputeAlreadyOpen as u32)),
+        "expected DisputeAlreadyOpen, got: {res:?}"
+    );
 }
 
 #[test]
-#[should_panic(expected = "Payout blocked: dispute open")]
 fn test_open_dispute_blocks_batch_payout() {
     let env = Env::default();
     let (client, _admin, _token) = setup(&env, 1_000);
@@ -153,7 +155,11 @@ fn test_open_dispute_blocks_batch_payout() {
 
     let r1 = Address::generate(&env);
     let r2 = Address::generate(&env);
-    client.batch_payout(&vec![&env, r1, r2], &vec![&env, 300_i128, 200_i128]);
+    let res = client.try_batch_payout(&vec![&env, r1, r2], &vec![&env, 300_i128, 200_i128]);
+    assert!(
+        matches!(res, Err(Ok(e)) if e == Error::from_contract_error(ContractError::DisputeAlreadyOpen as u32)),
+        "expected DisputeAlreadyOpen, got: {res:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -209,7 +215,7 @@ fn test_resolve_dispute_allows_single_payout() {
     client.resolve_dispute(&String::from_str(&env, "cleared"));
 
     let recipient = Address::generate(&env);
-    let data = client.single_payout(&recipient, &500);
+    let data = client.single_payout(&recipient, &500, &None);
 
     assert_eq!(data.remaining_balance, 500);
     assert_eq!(token.balance(&recipient), 500);
@@ -240,35 +246,44 @@ fn test_resolve_dispute_allows_batch_payout() {
 // ---------------------------------------------------------------------------
 
 #[test]
-#[should_panic(expected = "Dispute already open")]
 fn test_cannot_open_second_dispute_while_open() {
     let env = Env::default();
     let (client, _admin, _token) = setup(&env, 1_000);
 
     client.open_dispute(&String::from_str(&env, "first"));
-    client.open_dispute(&String::from_str(&env, "second")); // must panic
+    let res = client.try_open_dispute(&String::from_str(&env, "second"));
+    assert!(
+        matches!(res, Err(Ok(e)) if e == Error::from_contract_error(ContractError::DisputeAlreadyOpen as u32)),
+        "expected DisputeAlreadyOpen, got: {res:?}"
+    );
 }
 
 #[test]
-#[should_panic(expected = "No dispute found")]
 fn test_resolve_without_open_dispute_panics() {
     let env = Env::default();
     let (client, _admin, _token) = setup(&env, 1_000);
 
-    // No dispute opened — resolve should panic
-    client.resolve_dispute(&String::from_str(&env, "nothing to resolve"));
+    // No dispute opened — resolve must fail with NoActiveDispute
+    let res = client.try_resolve_dispute(&String::from_str(&env, "nothing to resolve"));
+    assert!(
+        matches!(res, Err(Ok(e)) if e == Error::from_contract_error(ContractError::NoActiveDispute as u32)),
+        "expected NoActiveDispute, got: {res:?}"
+    );
 }
 
 #[test]
-#[should_panic(expected = "No open dispute to resolve")]
 fn test_resolve_already_resolved_dispute_panics() {
     let env = Env::default();
     let (client, _admin, _token) = setup(&env, 1_000);
 
     client.open_dispute(&String::from_str(&env, "hold"));
     client.resolve_dispute(&String::from_str(&env, "cleared"));
-    // Second resolve on an already-resolved record must panic
-    client.resolve_dispute(&String::from_str(&env, "again"));
+    // Second resolve on an already-resolved record must fail
+    let res = client.try_resolve_dispute(&String::from_str(&env, "again"));
+    assert!(
+        matches!(res, Err(Ok(e)) if e == Error::from_contract_error(ContractError::NoActiveDispute as u32)),
+        "expected NoActiveDispute, got: {res:?}"
+    );
 }
 
 #[test]

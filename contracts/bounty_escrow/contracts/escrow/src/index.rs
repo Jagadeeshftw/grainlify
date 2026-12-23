@@ -57,14 +57,65 @@ fn add_id(env: &Env, key: &DataKey, bounty_id: u64) {
 }
 
 fn remove_id(env: &Env, key: &DataKey, bounty_id: u64) {
-    let ids = read_ids(env, key);
-    let mut kept = Vec::new(env);
-    for id in ids.iter() {
-        if id != bounty_id {
-            kept.push_back(id);
+    let mut ids = read_ids(env, key);
+    if let Some(pos) = ids.first_index_of(bounty_id) {
+        ids.remove(pos);
+        write_ids(env, key, &ids);
+    }
+}
+
+/// Transition a single escrow from `prev_status` to `new_status` without
+/// re-reading `DataKey::Escrow(bounty_id)` from persistent storage.
+pub(crate) fn sync_status_transition(
+    env: &Env,
+    bounty_id: u64,
+    prev_status: EscrowStatus,
+    new_status: EscrowStatus,
+) {
+    if prev_status == new_status {
+        return;
+    }
+    remove_id(env, &status_index_key(prev_status), bounty_id);
+    add_id(env, &status_index_key(new_status), bounty_id);
+}
+
+/// Transition a batch of escrows from `prev_status` to `new_status`, reading
+/// and writing each status index bucket only once for the entire batch.
+pub(crate) fn batch_sync_status_transition(
+    env: &Env,
+    bounty_ids: &Vec<u64>,
+    prev_status: EscrowStatus,
+    new_status: EscrowStatus,
+) {
+    if prev_status == new_status || bounty_ids.is_empty() {
+        return;
+    }
+
+    let prev_key = status_index_key(prev_status);
+    let mut prev_ids = read_ids(env, &prev_key);
+    let mut prev_changed = false;
+    for bounty_id in bounty_ids.iter() {
+        if let Some(pos) = prev_ids.first_index_of(bounty_id) {
+            prev_ids.remove(pos);
+            prev_changed = true;
         }
     }
-    write_ids(env, key, &kept);
+    if prev_changed {
+        write_ids(env, &prev_key, &prev_ids);
+    }
+
+    let new_key = status_index_key(new_status);
+    let mut new_ids = read_ids(env, &new_key);
+    let mut new_changed = false;
+    for bounty_id in bounty_ids.iter() {
+        if new_ids.first_index_of(bounty_id).is_none() {
+            new_ids.push_back(bounty_id);
+            new_changed = true;
+        }
+    }
+    if new_changed {
+        write_ids(env, &new_key, &new_ids);
+    }
 }
 
 /// Read the bounty ids indexed under `status`, renewing the index TTL.

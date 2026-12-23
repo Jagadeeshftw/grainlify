@@ -731,23 +731,37 @@ fn test_full_circuit_breaker_lifecycle() {
 }
 
 // ─────────────────────────────────────────────────────────
-// 14b. Circuit stays open until reset (no auto-recovery)
+// 14b. Circuit stays open for the recovery window, then auto-half-opens (never auto-closes)
 // ─────────────────────────────────────────────────────────
 
 #[test]
 fn test_circuit_stays_open_until_admin_reset() {
-    let (env, _admin, contract_id) = setup_with_admin(2);
+    let (env, admin, contract_id) = setup_with_admin(2);
     simulate_failures(&env, &contract_id, 2);
     env.as_contract(&contract_id, || {
         assert_eq!(get_state(&env), CircuitState::Open);
-        // Advance time — circuit does not auto-close
-        env.ledger().set_timestamp(100_000);
+        // Advance time within the 300s recovery window: still Open and rejecting.
+        env.ledger().set_timestamp(1_299);
         assert_eq!(get_state(&env), CircuitState::Open);
         assert_eq!(check_and_allow(&env), Err(ERR_CIRCUIT_OPEN));
         // Multiple check_and_allow calls still reject
         for _ in 0..20 {
             assert_eq!(check_and_allow(&env), Err(ERR_CIRCUIT_OPEN));
         }
+
+        // Once the recovery window elapses the circuit only moves to HalfOpen
+        // (probe state); it never closes without a successful probe or reset.
+        env.ledger().set_timestamp(1_300);
+        assert_eq!(check_and_allow(&env), Ok(()));
+        assert_eq!(get_state(&env), CircuitState::HalfOpen);
+
+        // A half-open circuit without admin reset / probe success stays HalfOpen.
+        env.ledger().set_timestamp(100_000);
+        assert_eq!(get_state(&env), CircuitState::HalfOpen);
+
+        // Admin reset still closes the circuit.
+        reset_circuit_breaker(&env, &admin);
+        assert_eq!(get_state(&env), CircuitState::Closed);
     });
 }
 

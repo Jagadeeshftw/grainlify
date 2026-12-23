@@ -6,7 +6,7 @@ This document defines the rules and requirements for authorizing, executing, and
 - **Admin Access:** Upgrades and migrations can only be proposed and initiated by the designated contract `Admin`. Any attempt by unauthorized entities will be rejected.
 - **Sufficient Approvals (Multisig):** Executing a proposed upgrade requires sufficient cryptographic approvals (multisig) from the designated signers or governance board. 
 - **Registered Proposal:** An upgrade must correspond to a valid, pre-registered commitment or proposal. Upgrades lacking an active proposal, or those referencing non-existent/expired proposals, will be rejected.
-- **Contract State:** The contract must be fully initialized before any upgrades can be performed. Upgrades cannot be executed when the system is paused.
+- **Contract State:** The contract must be fully initialized before any upgrades can be performed. Upgrade approvals and execution cannot be performed when the system is paused.
 - **Single-Use Proposals:** Proposals are single-use. Once an upgrade is executed, the commitment is consumed, and replay protection prevents it from being executed again.
 
 ## 2. Reversibility and Rollback Conditions

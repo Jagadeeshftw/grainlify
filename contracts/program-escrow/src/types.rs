@@ -1363,6 +1363,20 @@ pub const TOKEN_ALLOWLIST_SCHEMA_VERSION_V1: u32 = 1;
 /// This prevents overflow in normalization arithmetic.
 pub const MAX_TOKEN_DECIMALS: u32 = 18;
 
+/// Storage slots for time-weighted average (TWA) metrics.
+///
+/// Kept as a nested key type because [`DataKey`] is already at the
+/// 50-case `ScSpecUdtUnionCaseV0` ceiling; exposing one shared `DataKey::Twa`
+/// variant keeps existing discriminants stable and within the limit.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TwaStorageKey {
+    /// Timestamp of the most recent successful lock.
+    TwaLastLock,
+    /// Hourly aggregate bucket at `period_id % 24`.
+    TwaBucket(u32),
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DataKey {
@@ -1453,6 +1467,21 @@ pub enum DataKey {
     /// `ScSpecUdtUnionCaseV0` ceiling, so every facet shares this single
     /// variant instead of adding one variant per facet.
     MetadataFacetIndex(Symbol, String),
+    /// Time-weighted average metrics storage (last lock timestamp and 24
+    /// hourly buckets), nested to stay within the `DataKey` union-case cap.
+    Twa(TwaStorageKey),
+}
+
+impl DataKey {
+    /// Storage key for the last lock timestamp.
+    #[allow(non_upper_case_globals)]
+    pub const TwaLastLock: DataKey = DataKey::Twa(TwaStorageKey::TwaLastLock);
+
+    /// Storage key for TWA bucket `index` (`period_id % 24`).
+    #[allow(non_snake_case)]
+    pub fn TwaBucket(index: u32) -> DataKey {
+        DataKey::Twa(TwaStorageKey::TwaBucket(index))
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1873,6 +1902,38 @@ pub struct ProgramAggregateStats {
     pub released_count: u32,
 }
 
+/// Aggregates for a single hourly TWA bucket.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TwaBucket {
+    /// Hourly period identifier (`ledger_timestamp / 3600`).
+    pub period_id: u64,
+    /// Sum of lock amounts recorded in this bucket.
+    pub sum_lock_amount: i128,
+    /// Number of lock operations recorded in this bucket.
+    pub lock_count: u64,
+    /// Sum of settlement times (seconds) recorded in this bucket.
+    pub sum_settlement_time: u64,
+    /// Number of payouts recorded in this bucket.
+    pub settlement_count: u64,
+}
+
+/// Time-weighted average metrics over the rolling 24-hour window.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TimeWeightedMetrics {
+    /// Length of the rolling window in seconds (24 * 3600).
+    pub window_secs: u64,
+    /// Average lock size in the window (0 when there are no locks).
+    pub avg_lock_size: i128,
+    /// Average settlement time in seconds (0 when there are no payouts).
+    pub avg_settlement_time_secs: u64,
+    /// Number of lock operations in the window.
+    pub lock_count: u64,
+    /// Number of payouts in the window.
+    pub settlement_count: u64,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LockItem {
@@ -1970,6 +2031,20 @@ pub const DEFAULT_MAX_HISTORY_PAGE_LIMIT: u32 = 200;
 /// Current storage schema version constant (upgrade-safe marker).
 /// Bumped to 2 after ProgramData field reordering (schema_version: 2).
 pub const STORAGE_SCHEMA_VERSION: u32 = 2;
+
+/// Result of the `verify_storage_layout` read-only self-check.
+///
+/// Reports the storage schema version and whether each core instance-storage
+/// key written by `initialize_contract` is present and readable.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StorageLayoutReport {
+    pub schema_version: u32,
+    pub admin_set: bool,
+    pub pause_flags_set: bool,
+    pub maintenance_mode_set: bool,
+    pub read_only_mode_set: bool,
+}
 
 /// Current spend-limit threshold storage schema version.
 ///

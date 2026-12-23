@@ -14,7 +14,10 @@
 //! - Pagination: index returns all records regardless of offset/limit boundaries
 
 use crate::{DataKey, PayoutRecord, ProgramEscrowContract, ProgramEscrowContractClient};
-use soroban_sdk::{testutils::Address as _, token, Address, Env, String, Vec};
+use soroban_sdk::{
+    testutils::{Address as _, Ledger as _},
+    token, Address, Env, String, Vec,
+};
 
 // ─── setup helper ────────────────────────────────────────────────────────────
 
@@ -127,7 +130,7 @@ mod recipient_index_tests {
         amounts.push_back(15_000_i128);
         amounts.push_back(20_000_i128);
 
-        client.batch_payout(&recipients, &amounts, &None);
+        client.batch_payout(&recipients, &amounts);
 
         let prog = String::from_str(&env, "prog-1");
 
@@ -155,7 +158,7 @@ mod recipient_index_tests {
         let mut amounts = soroban_sdk::Vec::new(&env);
         recipients.push_back(recipient.clone());
         amounts.push_back(7_000_i128);
-        client.batch_payout(&recipients, &amounts, &None);
+        client.batch_payout(&recipients, &amounts);
 
         let index = client.query_recipient_history(&String::from_str(&env, "prog-1"), &recipient);
 
@@ -179,7 +182,7 @@ mod recipient_index_tests {
         client.single_payout(&target, &33_000_i128, &None);
 
         let from_index = client.query_recipient_history(&String::from_str(&env, "prog-1"), &target);
-        let from_scan = client.query_payouts_by_recipient(&target, &0, &50).unwrap();
+        let from_scan = client.query_payouts_by_recipient(&target, &0, &50);
 
         assert_eq!(from_index.len(), from_scan.len());
         for i in 0..from_index.len() {
@@ -354,9 +357,7 @@ mod recipient_index_tests {
             client.query_recipient_history(&String::from_str(&env, "prog-1"), &recipient);
         assert_eq!(full_index.len(), 25);
 
-        let small_page = client
-            .query_payouts_by_recipient(&recipient, &0, &10)
-            .unwrap();
+        let small_page = client.query_payouts_by_recipient(&recipient, &0, &10);
         assert_eq!(small_page.len(), 10);
 
         for i in 0..full_index.len() {
@@ -381,7 +382,7 @@ mod recipient_index_tests {
 
         let batch_r = soroban_sdk::vec![&env, r1.clone(), r3.clone()];
         let batch_a = soroban_sdk::vec![&env, 3000_i128, 4000_i128];
-        client.batch_payout(&batch_r, &batch_a, &None);
+        client.batch_payout(&batch_r, &batch_a);
 
         client.single_payout(&r1, &5000, &None);
 
@@ -412,7 +413,7 @@ mod recipient_index_tests {
         for batch_num in 0..4 {
             let recipients = soroban_sdk::vec![&env, recipient.clone()];
             let amounts = soroban_sdk::vec![&env, ((batch_num + 1) * 1000) as i128];
-            client.batch_payout(&recipients, &amounts, &None);
+            client.batch_payout(&recipients, &amounts);
         }
 
         let index = client.query_recipient_history(&String::from_str(&env, "prog-1"), &recipient);
@@ -444,7 +445,7 @@ mod recipient_index_tests {
         // 2. batch_payout (same recipient)
         let batch_r = soroban_sdk::vec![&env, recipient.clone()];
         let batch_a = soroban_sdk::vec![&env, 2000_i128];
-        client.batch_payout(&batch_r, &batch_a, &None);
+        client.batch_payout(&batch_r, &batch_a);
         let index = client.query_recipient_history(&String::from_str(&env, "prog-1"), &recipient);
         assert_eq!(index.len(), 2);
         assert_eq!(index.get(0).unwrap().amount, 1000);
