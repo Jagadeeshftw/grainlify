@@ -346,6 +346,45 @@ const delegates = await escrowView.queryAllDelegates('CPROGRAM_ESCROW_ID...', 'g
 const history = await escrowView.queryRecipientHistory('CPROGRAM_ESCROW_ID...', 'grant-2026', 'GUSER...');
 ```
 
+## Spec-Driven Clients
+
+`ContractSpec` encodes Soroban arguments from a checked-in JSON contract spec
+(`src/specs/*.json`). `ProgramEscrowClient` uses `PROGRAM_ESCROW_SPEC` and
+`BountyEscrowClient` uses `BOUNTY_ESCROW_SPEC`; both encode named or positional
+arguments from the spec, validate argument and struct field names, derive
+read-only methods from the spec, and accept a custom `spec` option in their
+configuration. Struct maps are emitted with keys sorted lexicographically, and
+unit enums are encoded as `Vec([Symbol(variant)])`.
+
+```typescript
+import {
+  BOUNTY_ESCROW_SPEC,
+  BountyEscrowClient,
+  ContractSpec,
+} from '@grainlify/contracts-sdk';
+
+const bountyClient = new BountyEscrowClient({
+  contractId: 'YOUR_BOUNTY_ESCROW_CONTRACT_ID',
+  rpcUrl: 'https://soroban-testnet.stellar.org',
+  networkPassphrase: 'Test SDF Network ; September 2015',
+  spec: BOUNTY_ESCROW_SPEC, // optional, this is the default
+});
+
+const args = BOUNTY_ESCROW_SPEC.encodeArgs('approve_refund', {
+  bounty_id: 42n,
+  amount: 500n,
+  recipient: depositorAddress,
+  mode: 'Full',
+});
+```
+
+The bounty spec covers the entrypoints used by `BountyEscrowClient` (`init`,
+`lock_funds`, `batch_lock_funds`, `release_funds`, `partial_release`, `refund`,
+`approve_refund`, `get_escrow_info`, `get_balance`, `get_refund_eligibility`,
+`set_paused`, `get_pause_flags`) and the types they use. A drift test reads the
+Rust contract source and fails when entrypoint parameter names, struct fields
+or enum variants no longer match the spec.
+
 ## Error Handling
 
 The SDK provides three main error types:
