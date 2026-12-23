@@ -15,9 +15,23 @@ use soroban_sdk::{
 };
 
 use crate::{
+    errors::ContractError,
     error_recovery::{self, CircuitState},
     ProgramEscrowContract, ProgramEscrowContractClient,
 };
+
+macro_rules! assert_contract_error {
+    ($result:expr, $expected:expr) => {
+        match $result {
+            Err(Ok(err)) => assert_eq!(
+                err.get_code(),
+                $expected as u32,
+                "unexpected contract error code"
+            ),
+            other => panic!("expected {:?}, got {:?}", $expected, other),
+        }
+    };
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -49,17 +63,22 @@ fn setup() -> TestSetup {
 
     // Bootstrap contract
     client.initialize_contract(&admin);
+
+    // Register the circuit breaker admin (same as contract admin for simplicity).
+    // Must happen before `init_program`, which seeds the payout key as the
+    // circuit admin when none is registered yet.
+    client.set_circuit_admin(&admin, &None);
+
+    let program_id = String::from_str(&env, "test-program");
     client.init_program(
-        &String::from_str(&env, "test-program"),
+        &program_id,
         &payout_key,
         &token,
         &admin,
         &None,
         &None,
     );
-
-    // Register a circuit breaker admin (same as contract admin for simplicity)
-    client.set_circuit_admin(&admin, &None);
+    client.publish_program(&program_id, &admin);
 
     TestSetup {
         env,
@@ -184,7 +203,6 @@ fn test_halfopen_probe_failure_reopens_circuit_and_resets_timer() {
 /// When release is paused AND the circuit is open, the pause error message
 /// must be returned (pause takes precedence).
 #[test]
-#[should_panic(expected = "Funds Paused")]
 fn test_pause_wins_over_open_circuit_single_payout() {
     let TestSetup {
         env,
@@ -201,13 +219,15 @@ fn test_pause_wins_over_open_circuit_single_payout() {
     // Also pause release operations
     client.set_paused(&Some(false), &Some(true), &Some(false), &None, &None);
 
-    // Attempt a single payout — should fail with "Funds Paused", NOT "Circuit breaker is OPEN"
-    client.single_payout_by(&payout_key, &recipient, &100i128, &None);
+    // Attempt a single payout — should fail with Paused, NOT CircuitBreakerOpen
+    assert_contract_error!(
+        client.try_single_payout_by(&payout_key, &recipient, &100i128, &None),
+        ContractError::Paused
+    );
 }
 
 /// Same as above but for batch_payout.
 #[test]
-#[should_panic(expected = "Funds Paused")]
 fn test_pause_wins_over_open_circuit_batch_payout() {
     let TestSetup {
         env,
@@ -223,13 +243,15 @@ fn test_pause_wins_over_open_circuit_batch_payout() {
 
     let recipients = vec![&env, recipient];
     let amounts = vec![&env, 100i128];
-    client.batch_payout_by(&payout_key, &recipients, &amounts);
+    assert_contract_error!(
+        client.try_batch_payout_by(&payout_key, &recipients, &amounts),
+        ContractError::Paused
+    );
 }
 
 /// When lock is paused AND the circuit is open, lock operations must return
-/// "Funds Paused".
+/// Paused.
 #[test]
-#[should_panic(expected = "Funds Paused")]
 fn test_pause_wins_over_open_circuit_lock() {
     let TestSetup {
         env,
@@ -243,7 +265,10 @@ fn test_pause_wins_over_open_circuit_lock() {
     open_circuit(&client, &admin);
     client.set_paused(&Some(true), &Some(false), &Some(false), &None, &None);
 
-    client.lock_program_funds(&1000i128);
+    assert_contract_error!(
+        client.try_lock_program_funds(&1000i128),
+        ContractError::Paused
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -253,7 +278,6 @@ fn test_pause_wins_over_open_circuit_lock() {
 /// With pause, read-only, AND circuit breaker all active, the pause error
 /// must surface first.
 #[test]
-#[should_panic(expected = "Funds Paused")]
 fn test_all_three_active_pause_wins_single_payout() {
     let TestSetup {
         env,
@@ -270,13 +294,15 @@ fn test_all_three_active_pause_wins_single_payout() {
     client.set_paused(&Some(false), &Some(true), &Some(false), &None, &None);
 
     // Pause must win
-    client.single_payout_by(&payout_key, &recipient, &100i128, &None);
+    assert_contract_error!(
+        client.try_single_payout_by(&payout_key, &recipient, &100i128, &None),
+        ContractError::Paused
+    );
 }
 
 /// With pause, read-only, AND circuit breaker all active, the pause error
 /// must surface for batch_payout.
 #[test]
-#[should_panic(expected = "Funds Paused")]
 fn test_all_three_active_pause_wins_batch_payout() {
     let TestSetup {
         env,
@@ -293,7 +319,10 @@ fn test_all_three_active_pause_wins_batch_payout() {
 
     let recipients = vec![&env, recipient];
     let amounts = vec![&env, 100i128];
-    client.batch_payout_by(&payout_key, &recipients, &amounts);
+    assert_contract_error!(
+        client.try_batch_payout_by(&payout_key, &recipients, &amounts),
+        ContractError::Paused
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -303,7 +332,6 @@ fn test_all_three_active_pause_wins_batch_payout() {
 /// When the circuit is open but pause is NOT active, the circuit breaker
 /// error must surface.
 #[test]
-#[should_panic(expected = "Circuit breaker is OPEN")]
 fn test_circuit_open_fires_when_pause_inactive_single_payout() {
     let TestSetup {
         env,
@@ -318,12 +346,14 @@ fn test_circuit_open_fires_when_pause_inactive_single_payout() {
     // Explicitly confirm pause is off
     client.set_paused(&Some(false), &Some(false), &Some(false), &None, &None);
 
-    client.single_payout_by(&payout_key, &recipient, &100i128, &None);
+    assert_contract_error!(
+        client.try_single_payout_by(&payout_key, &recipient, &100i128, &None),
+        ContractError::CircuitBreakerOpen
+    );
 }
 
 /// Same for batch_payout.
 #[test]
-#[should_panic(expected = "Circuit breaker is OPEN")]
 fn test_circuit_open_fires_when_pause_inactive_batch_payout() {
     let TestSetup {
         env,
@@ -339,7 +369,10 @@ fn test_circuit_open_fires_when_pause_inactive_batch_payout() {
 
     let recipients = vec![&env, recipient];
     let amounts = vec![&env, 100i128];
-    client.batch_payout_by(&payout_key, &recipients, &amounts);
+    assert_contract_error!(
+        client.try_batch_payout_by(&payout_key, &recipients, &amounts),
+        ContractError::CircuitBreakerOpen
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -349,7 +382,6 @@ fn test_circuit_open_fires_when_pause_inactive_batch_payout() {
 /// After unpausing, if the circuit is still open, the circuit breaker error
 /// must be returned (not a pause error).
 #[test]
-#[should_panic(expected = "Circuit breaker is OPEN")]
 fn test_unpause_reveals_open_circuit() {
     let TestSetup {
         env,
@@ -367,7 +399,10 @@ fn test_unpause_reveals_open_circuit() {
     // Unpause, circuit stays open
     client.set_paused(&Some(false), &Some(false), &Some(false), &None, &None);
 
-    client.single_payout_by(&payout_key, &recipient, &100i128, &None);
+    assert_contract_error!(
+        client.try_single_payout_by(&payout_key, &recipient, &100i128, &None),
+        ContractError::CircuitBreakerOpen
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -402,7 +437,6 @@ fn test_circuit_reset_closes_after_open() {
 /// Maintenance mode blocks lock operations with its own error message,
 /// independently of the circuit breaker state.
 #[test]
-#[should_panic(expected = "Funds Paused")]
 fn test_maintenance_mode_wins_over_open_circuit_on_lock() {
     let TestSetup {
         env, client, admin, ..
@@ -411,7 +445,10 @@ fn test_maintenance_mode_wins_over_open_circuit_on_lock() {
     open_circuit(&client, &admin);
     client.set_maintenance_mode(&true);
 
-    client.lock_program_funds(&1000i128);
+    assert_contract_error!(
+        client.try_lock_program_funds(&1000i128),
+        ContractError::Paused
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -422,7 +459,6 @@ fn test_maintenance_mode_wins_over_open_circuit_on_lock() {
 /// We can't easily test a successful lock here (no token mock), but we can
 /// confirm the circuit error, not a pause error, surfaces.
 #[test]
-#[should_panic(expected = "Circuit breaker is OPEN")]
 fn test_release_pause_does_not_block_lock_when_circuit_open() {
     // NOTE: lock_program_funds does NOT check the circuit breaker in its
     // current implementation, so this test verifies orthogonality differently:
@@ -442,7 +478,10 @@ fn test_release_pause_does_not_block_lock_when_circuit_open() {
     client.set_paused(&Some(true), &Some(false), &Some(false), &None, &None);
 
     // Payout should fail with circuit error (release not paused)
-    client.single_payout_by(&payout_key, &recipient, &100i128, &None);
+    assert_contract_error!(
+        client.try_single_payout_by(&payout_key, &recipient, &100i128, &None),
+        ContractError::CircuitBreakerOpen
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -454,7 +493,6 @@ fn test_release_pause_does_not_block_lock_when_circuit_open() {
 /// error, NOT a protection-layer error). This confirms the layers are
 /// transparent when inactive.
 #[test]
-#[should_panic(expected = "Insufficient balance")]
 fn test_no_protection_layers_active_reaches_business_logic() {
     let TestSetup {
         env,
@@ -469,5 +507,8 @@ fn test_no_protection_layers_active_reaches_business_logic() {
     client.set_paused(&Some(false), &Some(false), &Some(false), &None, &None);
 
     // No funds locked → should reach balance check
-    client.single_payout_by(&payout_key, &recipient, &1i128, &None);
+    assert_contract_error!(
+        client.try_single_payout_by(&payout_key, &recipient, &1i128, &None),
+        ContractError::InsufficientBalance
+    );
 }

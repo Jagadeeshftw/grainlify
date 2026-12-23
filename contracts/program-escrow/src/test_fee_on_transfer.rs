@@ -43,11 +43,7 @@
 //! 12. Concurrent FoT lock from two different depositors (sequential calls)
 
 use crate::{ProgramEscrowContract, ProgramEscrowContractClient, ProgramStatus};
-use soroban_sdk::{
-    contract, contractimpl,
-    testutils::Address as _,
-    vec, Address, Env, String,
-};
+use soroban_sdk::{contract, contractimpl, testutils::Address as _, vec, Address, Env, String};
 
 // ===========================================================================
 // Mock FoT token contracts
@@ -133,9 +129,13 @@ fn setup_fot_env(env: &Env, fee_bps: i128) -> FotSetup<'_> {
 
     client.init_program(&program_id, &admin, &token_id, &admin, &None, &None);
     // Publish so locks / payouts are permitted
-    client.publish_program(&program_id);
+    client.publish_program(&program_id, &admin);
 
-    FotSetup { client, token, program_id }
+    FotSetup {
+        client,
+        token,
+        program_id,
+    }
 }
 
 // ===========================================================================
@@ -154,12 +154,19 @@ fn test_fot_lock_10pct_fee_credits_actual_received() {
 
     let info = client.get_program_info();
     // Contract should credit `actual_received` (900), not the requested 1 000.
-    assert_eq!(info.remaining_balance, 900,
-        "remaining_balance must equal actual tokens received after 10 % fee");
-    assert_eq!(info.total_funds, 900,
-        "total_funds must equal actual tokens received after 10 % fee");
-    assert_eq!(token.balance(&client.address), 900,
-        "on-chain contract balance must match credited amount");
+    assert_eq!(
+        info.remaining_balance, 900,
+        "remaining_balance must equal actual tokens received after 10 % fee"
+    );
+    assert_eq!(
+        info.total_funds, 900,
+        "total_funds must equal actual tokens received after 10 % fee"
+    );
+    assert_eq!(
+        token.balance(&client.address),
+        900,
+        "on-chain contract balance must match credited amount"
+    );
 }
 
 // ===========================================================================
@@ -176,8 +183,10 @@ fn test_fot_lock_50pct_fee_credits_actual_received() {
     client.lock_program_funds_from(&2_000, &depositor);
 
     let info = client.get_program_info();
-    assert_eq!(info.remaining_balance, 1_000,
-        "50 % fee: contract must credit only 1 000 of 2 000 requested");
+    assert_eq!(
+        info.remaining_balance, 1_000,
+        "50 % fee: contract must credit only 1 000 of 2 000 requested"
+    );
     assert_eq!(token.balance(&client.address), 1_000);
 }
 
@@ -198,8 +207,10 @@ fn test_fot_repeated_locks_accumulate_actual_received() {
     client.lock_program_funds_from(&1_000, &depositor);
 
     let info = client.get_program_info();
-    assert_eq!(info.remaining_balance, 2_700,
-        "3 × 900 = 2 700 after 10 % FoT fee on each lock");
+    assert_eq!(
+        info.remaining_balance, 2_700,
+        "3 × 900 = 2 700 after 10 % FoT fee on each lock"
+    );
     assert_eq!(token.balance(&client.address), 2_700);
 }
 
@@ -209,7 +220,12 @@ fn test_fot_repeated_locks_accumulate_actual_received() {
 #[test]
 fn test_fot_lock_v2_rejects_amount_exceeding_actual_balance() {
     let env = Env::default();
-    let FotSetup { client, token, program_id, .. } = setup_fot_env(&env, 1_000);
+    let FotSetup {
+        client,
+        token,
+        program_id,
+        ..
+    } = setup_fot_env(&env, 1_000);
 
     let sender = Address::generate(&env);
     token.mint(&sender, &1_000);
@@ -219,8 +235,10 @@ fn test_fot_lock_v2_rejects_amount_exceeding_actual_balance() {
 
     // Attempting to book 1 000 via v2 should fail — contract only holds 900.
     let res = client.try_lock_program_funds_v2(&program_id, &1_000);
-    assert!(res.is_err(),
-        "lock_program_funds_v2 must reject when requested amount > actual balance (FoT mismatch)");
+    assert!(
+        res.is_err(),
+        "lock_program_funds_v2 must reject when requested amount > actual balance (FoT mismatch)"
+    );
 }
 
 // ===========================================================================
@@ -229,7 +247,12 @@ fn test_fot_lock_v2_rejects_amount_exceeding_actual_balance() {
 #[test]
 fn test_fot_lock_v2_accepts_actual_received_amount() {
     let env = Env::default();
-    let FotSetup { client, token, program_id, .. } = setup_fot_env(&env, 1_000);
+    let FotSetup {
+        client,
+        token,
+        program_id,
+        ..
+    } = setup_fot_env(&env, 1_000);
 
     let sender = Address::generate(&env);
     token.mint(&sender, &1_000);
@@ -255,8 +278,10 @@ fn test_zero_fee_token_behaves_like_standard_sac() {
     client.lock_program_funds_from(&500, &depositor);
 
     let info = client.get_program_info();
-    assert_eq!(info.remaining_balance, 500,
-        "zero-fee token: full amount must be credited, matching standard SAC behaviour");
+    assert_eq!(
+        info.remaining_balance, 500,
+        "zero-fee token: full amount must be credited, matching standard SAC behaviour"
+    );
     assert_eq!(token.balance(&client.address), 500);
 }
 
@@ -303,12 +328,18 @@ fn test_fot_lock_then_payout_succeeds_within_actual_balance() {
     // NOTE: FoT token ALSO charges 10 % on the payout transfer (contract → recipient).
     // The recipient therefore receives 900 × 0.90 = 810.  The contract's remaining_balance
     // is debited by 900 (the amount the escrow released); the fee is burned by the token.
-    client.single_payout(&recipient, &900);
+    client.single_payout(&recipient, &900, &None);
 
-    assert_eq!(token.balance(&recipient), 810,
-        "FoT fee applies to outbound payout transfer: recipient gets amount - 10 % = 810");
-    assert_eq!(client.get_program_info().remaining_balance, 900,
-        "remaining_balance debited by full release amount (900) regardless of outbound fee");
+    assert_eq!(
+        token.balance(&recipient),
+        810,
+        "FoT fee applies to outbound payout transfer: recipient gets amount - 10 % = 810"
+    );
+    assert_eq!(
+        client.get_program_info().remaining_balance,
+        900,
+        "remaining_balance debited by full release amount (900) regardless of outbound fee"
+    );
     // On-chain contract balance: 1 800 - 900 released = 900.
     assert_eq!(token.balance(&client.address), 900);
 }
@@ -329,7 +360,7 @@ fn test_fot_lock_then_over_payout_panics() {
 
     let recipient = Address::generate(&env);
     // Attempt to pay out 950 — more than the 900 credited.
-    client.single_payout(&recipient, &950);
+    client.single_payout(&recipient, &950, &None);
 }
 
 // ===========================================================================
@@ -344,24 +375,32 @@ fn test_fot_funds_locked_event_reflects_actual_received() {
     token.mint(&depositor, &1_000);
     client.lock_program_funds_from(&1_000, &depositor);
 
-    use soroban_sdk::{testutils::Events, IntoVal, TryIntoVal};
     use crate::FundsLockedEvent;
+    use soroban_sdk::{testutils::Events, IntoVal, TryIntoVal};
 
     let events = env.events().all();
     // Find the FundsLocked event emitted by the escrow contract.
-    let fot_event = events.iter()
+    let fot_event = events
+        .iter()
         .filter(|(contract, _topics, _data)| *contract == client.address)
         .find(|(_c, topics, _d)| {
-            if topics.len() == 0 { return false; }
+            if topics.len() == 0 {
+                return false;
+            }
             let topic: soroban_sdk::Symbol = topics.get(0).unwrap().into_val(&env);
             topic == soroban_sdk::symbol_short!("FndsLock")
         });
 
-    assert!(fot_event.is_some(), "FundsLocked event must be emitted on FoT lock");
+    assert!(
+        fot_event.is_some(),
+        "FundsLocked event must be emitted on FoT lock"
+    );
 
     let payload: FundsLockedEvent = fot_event.unwrap().2.try_into_val(&env).unwrap();
-    assert_eq!(payload.amount, 900,
-        "FundsLocked event amount must be actual_received (900) not the requested 1 000");
+    assert_eq!(
+        payload.amount, 900,
+        "FundsLocked event amount must be actual_received (900) not the requested 1 000"
+    );
 }
 
 // ===========================================================================
@@ -388,13 +427,19 @@ fn test_fot_cumulative_balance_invariant_across_sequential_locks() {
     let info = client.get_program_info();
     let on_chain = token.balance(&client.address);
 
-    assert_eq!(info.remaining_balance, expected_credited,
-        "cumulative remaining_balance must equal sum of all actual_received amounts");
-    assert_eq!(on_chain, expected_credited,
-        "on-chain token balance must equal sum of actual_received amounts");
+    assert_eq!(
+        info.remaining_balance, expected_credited,
+        "cumulative remaining_balance must equal sum of all actual_received amounts"
+    );
+    assert_eq!(
+        on_chain, expected_credited,
+        "on-chain token balance must equal sum of actual_received amounts"
+    );
     // Invariant: accounting == on-chain reality
-    assert_eq!(info.remaining_balance, on_chain,
-        "INVARIANT: remaining_balance must always equal actual on-chain balance");
+    assert_eq!(
+        info.remaining_balance, on_chain,
+        "INVARIANT: remaining_balance must always equal actual on-chain balance"
+    );
 }
 
 // ===========================================================================
@@ -424,10 +469,13 @@ fn test_fot_batch_payout_distributes_correctly_from_credited_funds() {
     assert_eq!(data.remaining_balance, 500);
     // NOTE: FoT token charges 10 % on each outbound payout transfer.
     // Recipients receive amount - 10 % fee.
-    assert_eq!(token.balance(&r1), 900,   "r1: 1 000 - 10 % = 900");
+    assert_eq!(token.balance(&r1), 900, "r1: 1 000 - 10 % = 900");
     assert_eq!(token.balance(&r2), 1_800, "r2: 2 000 - 10 % = 1 800");
-    assert_eq!(token.balance(&r3), 900,   "r3: 1 000 - 10 % = 900");
+    assert_eq!(token.balance(&r3), 900, "r3: 1 000 - 10 % = 900");
     // On-chain contract balance: 4 500 - 4 000 released = 500.
-    assert_eq!(token.balance(&client.address), 500,
-        "on-chain contract balance must match remaining_balance after batch payout");
+    assert_eq!(
+        token.balance(&client.address),
+        500,
+        "on-chain contract balance must match remaining_balance after batch payout"
+    );
 }

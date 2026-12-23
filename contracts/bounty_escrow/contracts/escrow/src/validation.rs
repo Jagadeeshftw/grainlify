@@ -6,15 +6,18 @@ use soroban_sdk::Env;
 const MAX_TAG_LEN: u32 = 50;
 
 /// Validates a tag, type, or short identifier.
-pub fn validate_tag(_env: &Env, tag: &soroban_sdk::String, field_name: &str) {
+pub fn validate_tag(
+    _env: &Env,
+    tag: &soroban_sdk::String,
+    _field_name: &str,
+) -> Result<(), crate::Error> {
     if tag.len() > MAX_TAG_LEN {
-        panic!(
-            "{} exceeds maximum length of {} characters",
-            field_name, MAX_TAG_LEN
-        );
+        return Err(crate::Error::FieldTooLong);
     }
 
     if tag.len() == 0 {
-        panic!("{} cannot be empty", field_name);
+        return Err(crate::Error::EmptyField);
     }
+
+    Ok(())
 }

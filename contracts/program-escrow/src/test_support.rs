@@ -44,6 +44,24 @@ pub fn setup_program(
     (client, admin, token_client, token_admin_client)
 }
 
+/// Build a deterministic program ID for batch and allowlist tests.
+///
+/// The ID is `p-000000` for index 0, `p-000001` for index 1, and so on.
+pub fn make_program_id(env: &Env, index: u32) -> String {
+    let mut buf = [b'p', b'-', b'0', b'0', b'0', b'0', b'0'];
+    let mut n = index;
+    let mut pos = 6usize;
+    loop {
+        buf[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 || pos == 2 {
+            break;
+        }
+        pos -= 1;
+    }
+    String::from_str(env, core::str::from_utf8(&buf).unwrap())
+}
+
 pub fn next_seed(seed: &mut u64) -> u64 {
     *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
     *seed

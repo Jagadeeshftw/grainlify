@@ -100,6 +100,44 @@ try {
 }
 ```
 
+### Idempotent Payouts
+
+Pass an idempotency key (1–128 characters: letters, digits, `-`, `_`) so a
+retried payout never pays twice. Reusing a key returns the current program
+state; the key format is validated client-side before any RPC call. Keys
+containing other characters throw a `ContractError` with code
+`ContractErrorCode.IDEMPOTENCY_KEY_INVALID`.
+
+```typescript
+try {
+  const programData = await client.singlePayoutIdempotent(
+    'GRECIPIENT...',
+    1_000_000n,
+    'payout-2026-06-01-alice',
+    sourceKeypair,
+  );
+  console.log('Remaining balance:', programData.remaining_balance);
+} catch (error) {
+  if (error instanceof ContractError) {
+    console.error('Payout failed:', error.code, error.message);
+  }
+}
+
+// Batch payout guarded by a key (replays are safe to retry)
+const batchData = await client.batchPayoutIdempotent(
+  'batch-2026-06-01-run-1',
+  recipients,
+  amounts,
+  sourceKeypair,
+);
+
+// Check whether a key has already been consumed
+const record = await client.getIdempotencyKeyStatus('batch-2026-06-01-run-1');
+if (record?.success) {
+  console.log('Already paid', record.total_amount, 'to', record.recipient_count, 'recipients');
+}
+```
+
 ### Get Program Info
 
 ```typescript
@@ -308,6 +346,45 @@ const delegates = await escrowView.queryAllDelegates('CPROGRAM_ESCROW_ID...', 'g
 const history = await escrowView.queryRecipientHistory('CPROGRAM_ESCROW_ID...', 'grant-2026', 'GUSER...');
 ```
 
+## Spec-Driven Clients
+
+`ContractSpec` encodes Soroban arguments from a checked-in JSON contract spec
+(`src/specs/*.json`). `ProgramEscrowClient` uses `PROGRAM_ESCROW_SPEC` and
+`BountyEscrowClient` uses `BOUNTY_ESCROW_SPEC`; both encode named or positional
+arguments from the spec, validate argument and struct field names, derive
+read-only methods from the spec, and accept a custom `spec` option in their
+configuration. Struct maps are emitted with keys sorted lexicographically, and
+unit enums are encoded as `Vec([Symbol(variant)])`.
+
+```typescript
+import {
+  BOUNTY_ESCROW_SPEC,
+  BountyEscrowClient,
+  ContractSpec,
+} from '@grainlify/contracts-sdk';
+
+const bountyClient = new BountyEscrowClient({
+  contractId: 'YOUR_BOUNTY_ESCROW_CONTRACT_ID',
+  rpcUrl: 'https://soroban-testnet.stellar.org',
+  networkPassphrase: 'Test SDF Network ; September 2015',
+  spec: BOUNTY_ESCROW_SPEC, // optional, this is the default
+});
+
+const args = BOUNTY_ESCROW_SPEC.encodeArgs('approve_refund', {
+  bounty_id: 42n,
+  amount: 500n,
+  recipient: depositorAddress,
+  mode: 'Full',
+});
+```
+
+The bounty spec covers the entrypoints used by `BountyEscrowClient` (`init`,
+`lock_funds`, `batch_lock_funds`, `release_funds`, `partial_release`, `refund`,
+`approve_refund`, `get_escrow_info`, `get_balance`, `get_refund_eligibility`,
+`set_paused`, `get_pause_flags`) and the types they use. A drift test reads the
+Rust contract source and fails when entrypoint parameter names, struct fields
+or enum variants no longer match the spec.
+
 ## Error Handling
 
 The SDK provides three main error types:
@@ -452,3 +529,79 @@ npm run test:watch
 ## License
 
 MIT
+
+## Decode contract events
+
+`decodeBountyEscrowEvent` and `decodeProgramEscrowEvent` decode event entries without
+polling or submitting transactions. Select the decoder using the emitting contract
+ID; an event topic alone does not establish which contract emitted it.
+
+```typescript
+import { decodeBountyEscrowEvent, decodeProgramEscrowEvent } from '@grainlify/contracts-sdk';
+
+// Raw JSON-RPC getEvents entry: { topic: string[], value: string, ... }.
+// Parsed SDK entries with ScVal[]/ScVal work too.
+const event = decodeBountyEscrowEvent(rpcEvent);
+if (event.kind === 'unknown') {
+  // Keep raw XDR for reprocessing after upgrading the SDK.
+  console.warn(event.reason, event.topic, event.version, event.raw);
+} else if (event.name === 'FundsLocked') {
+  const bountyId: bigint = event.data.bounty_id;
+  const amount: bigint = event.data.amount;
+  const depositor: string = event.data.depositor;
+  console.log(bountyId.toString(), amount.toString(), depositor);
+}
+
+// Also accepts xdr.ContractEvent or its complete base64 XDR encoding.
+const payout = decodeProgramEscrowEvent(contractEvent);
+if (payout.kind === 'event' && payout.name === 'PayoutEvent') {
+  console.log(payout.data.recipient, payout.data.amount.toString());
+}
+```
+
+Known results use `kind: 'event'`, a discriminating Rust payload `name`, `version`,
+and typed `data` with the original snake_case field names. `u64` and `i128` are
+`bigint`; `u32` is `number`; addresses are Stellar strings; correlation bytes are
+`Uint8Array`; absent/void optional values are `null`. Serialize bigints explicitly
+(e.g. to decimal strings) before passing results to `JSON.stringify`.
+
+Supported bounty topics: `init`, `f_lock`, `f_rel`, `f_ref`, `fee`, `pause`, `maint`,
+and `maint` + `v2`. Supported program topics: `PrgInit`, `FndsLock`, `Payout`,
+`BatchPay`, and `SchRel`. Other events remain tagged unknown results. The decoders
+check version and wire types before exposing data, verify indexed topic fields,
+and ignore additive payload fields. Unknown topics/versions and malformed input
+return `kind: 'unknown'` with a reason and the original input; they do not throw.
+
+### Current on-chain schema differences from the event guides
+
+The implementation follows the authoritative production contracts:
+
+- Bounty `PauseStateChanged` and legacy `MaintenanceModeChanged` have **no**
+  version field, despite the guides' general V2-envelope statement. Their decoded
+  `version` is `null`. `MaintenanceModeChangedV2` has `version: 2` and topics
+  `['maint', 'v2']`; a versioned legacy topic is not silently reinterpreted.
+- Program `ScheduleReleasedEvent` uses only `['SchRel']`, not the additional
+  program-ID topic shown in `docs/events/full-event-schema-reference.md`.
+- Current payloads include fields omitted by the guide: bounty `fee_fixed`,
+  optional correlation IDs, program batch `idempotency_key`, and schedule
+  `released_by`. These are decoded from the current code.
+- An older tuple-form `Payout` emitted by `single_payout_v2` is not the versioned
+  `PayoutEvent` map; it returns `unknown` instead of being guessed into that type.
+
+### Event fixtures
+
+Committed base64 XDR fixtures live in `src/__tests__/fixtures/`. Regenerate from
+`contracts/sdk` with:
+
+```bash
+node scripts/regen-event-fixtures.cjs
+npm run build
+npm test -- src/__tests__/events.test.ts --runInBand
+```
+
+The bounty `event_payload_fixtures.rs` file pins field **schemas**, not concrete
+serialized event bytes. The generator reads those pinned names/types directly and
+serializes deterministic representative payloads with Stellar XDR. Bounty pause
+(which is defined in `lib.rs`) and program payloads use their authoritative Rust
+structs. Each fixture records its source and field types. These are schema-derived
+fixtures, not captured network events; no Rust compilation or live node is needed.

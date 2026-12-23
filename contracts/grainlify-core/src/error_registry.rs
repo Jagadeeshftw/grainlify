@@ -53,6 +53,16 @@ pub const GRAINLIFY_CORE_REGISTRY: &[RegistryEntry] = &[
     (106, "SnapshotRestoreAdminPending"),
     (107, "SnapshotPruned"),
     (108, "InvalidPagination"),
+    (109, "ConfigChangeNotFound"),
+    (110, "ConfigChangeAlreadyExecuted"),
+    (111, "ConfigChangeCancelled"),
+    (112, "ConfigDelayOutOfRange"),
+    (113, "ConfigSnapshotNotFound"),
+    (114, "ConfigChangeDelayNotMet"),
+    (115, "RestoreNotPending"),
+    (116, "RestoreSnapshotMismatch"),
+    (117, "RestoreExpired"),
+    (118, "RegistryFull"),
 ];
 
 /// Returns `true` if any two entries in `registry` share the same numeric code.

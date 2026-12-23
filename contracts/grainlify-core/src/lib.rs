@@ -62,8 +62,8 @@ compile_error!(
 );
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, symbol_short, Address, BytesN, Env,
-    String, Symbol, Vec,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, Address,
+    BytesN, Env, String, Symbol, Vec,
 };
 pub mod asset;
 pub mod commit_reveal;
@@ -111,6 +111,26 @@ pub enum ContractError {
     SnapshotPruned = 107,
     /// Pagination parameters are invalid (offset > total or limit = 0)
     InvalidPagination = 108,
+    /// Config-change proposal does not exist
+    ConfigChangeNotFound = 109,
+    /// Config-change proposal was already executed
+    ConfigChangeAlreadyExecuted = 110,
+    /// Config-change proposal was already cancelled
+    ConfigChangeCancelled = 111,
+    /// Config-change delay is outside the permitted range
+    ConfigDelayOutOfRange = 112,
+    /// Configuration snapshot does not exist
+    ConfigSnapshotNotFound = 113,
+    /// Config-change timelock has not elapsed
+    ConfigChangeDelayNotMet = 114,
+    /// No admin restore is pending
+    RestoreNotPending = 115,
+    /// Snapshot ID does not match the pending admin restore
+    RestoreSnapshotMismatch = 116,
+    /// Pending admin restore has expired
+    RestoreExpired = 117,
+    /// Deployed-contract registry has reached its capacity
+    RegistryFull = 118,
 }
 pub const STORAGE_SCHEMA_VERSION: u32 = 1;
 pub const LIVENESS_SCHEMA_VERSION: u32 = 1;
@@ -1074,7 +1094,7 @@ impl GrainlifyContract {
     /// One-time initialization: set the admin and initial version. Requires `admin` auth.
     pub fn init_admin(env: Env, admin: Address) {
         if env.storage().instance().has(&DataKey::Version) {
-            panic!("{}", ContractError::AlreadyInitialized as u32);
+            panic_with_error!(&env, ContractError::AlreadyInitialized);
         }
         admin.require_auth();
         env.storage().instance().set(&DataKey::Admin, &admin);
@@ -1084,7 +1104,8 @@ impl GrainlifyContract {
             .instance()
             .set(&DataKey::LivenessSchemaVersion, &LIVENESS_SCHEMA_VERSION);
 
-        Self::emit_build_info_event(&env, symbol_short!("adm_init"), Some(admin), 0, 0);
+        Self::emit_build_info_event(&env, symbol_short!("adm_init"), Some(admin.clone()), 0, 0);
+        monitoring::track_operation(&env, symbol_short!("init"), admin, true);
     }
 
     // ========================================================================
@@ -1166,7 +1187,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         let _ = new_wasm_hash;
         panic!("Direct upgrades disabled: use propose_upgrade and execute_upgrade");
@@ -1245,10 +1266,10 @@ impl GrainlifyContract {
         Self::require_not_read_only(&env);
 
         if delay_seconds < MIN_TIMELOCK_DELAY {
-            panic!("Config change delay must be at least 1 hour (3600 seconds)");
+            panic_with_error!(&env, &ContractError::ConfigDelayOutOfRange);
         }
         if delay_seconds > MAX_TIMELOCK_DELAY {
-            panic!("Config change delay cannot exceed 30 days (2592000 seconds)");
+            panic_with_error!(&env, &ContractError::ConfigDelayOutOfRange);
         }
 
         let old_delay = Self::get_config_change_delay(env.clone());
@@ -1276,7 +1297,7 @@ impl GrainlifyContract {
             .instance()
             .has(&DataKey::ConfigSnapshot(snapshot_id))
         {
-            panic!("Snapshot not found or has been pruned");
+            panic_with_error!(&env, &ContractError::SnapshotPruned);
         }
 
         let proposal_id: u64 = env
@@ -1352,13 +1373,13 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::ConfigChangeProposal(proposal_id))
-            .unwrap_or_else(|| panic!("Config change proposal not found"));
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::ConfigChangeNotFound));
 
         if proposal.executed {
-            panic!("Config change proposal already executed");
+            panic_with_error!(&env, &ContractError::ConfigChangeAlreadyExecuted);
         }
         if proposal.cancelled {
-            panic!("Config change proposal already cancelled");
+            panic_with_error!(&env, &ContractError::ConfigChangeCancelled);
         }
 
         proposal.cancelled = true;
@@ -1379,20 +1400,17 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::ConfigChangeProposal(proposal_id))
-            .unwrap_or_else(|| panic!("Config change proposal not found"));
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::ConfigChangeNotFound));
 
         if proposal.cancelled {
-            panic!("Config change proposal has been cancelled");
+            panic_with_error!(&env, &ContractError::ConfigChangeCancelled);
         }
         if proposal.executed {
-            panic!("Config change proposal already executed");
+            panic_with_error!(&env, &ContractError::ConfigChangeAlreadyExecuted);
         }
         let now = env.ledger().timestamp();
         if now < proposal.execute_after {
-            panic!(
-                "Config change timelock not met: {} seconds remaining",
-                proposal.execute_after.saturating_sub(now)
-            );
+            panic_with_error!(&env, &ContractError::ConfigChangeDelayNotMet);
         }
 
         Self::restore_snapshot_with_checks(&env, proposal.snapshot_id);
@@ -1469,7 +1487,7 @@ impl GrainlifyContract {
     pub fn require_min_version(env: Env, min_numeric: u32) {
         let cur = Self::get_version_numeric_encoded(env.clone());
         if cur == 0 {
-            panic!("{}", ContractError::NotInitialized as u32);
+            panic_with_error!(&env, ContractError::NotInitialized);
         }
         if cur < min_numeric {
             panic!("version_too_low");
@@ -1814,12 +1832,12 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::ConfigSnapshot(from_id))
-            .unwrap_or_else(|| panic!("Snapshot not found: from_id"));
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::ConfigSnapshotNotFound));
         let to: CoreConfigSnapshot = env
             .storage()
             .instance()
             .get(&DataKey::ConfigSnapshot(to_id))
-            .unwrap_or_else(|| panic!("Snapshot not found: to_id"));
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::ConfigSnapshotNotFound));
         SnapshotDiff {
             from_id,
             to_id,
@@ -1865,7 +1883,8 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::ConfigSnapshot(snapshot_id))
-            .unwrap_or_else(|| panic!("{}", ContractError::SnapshotPruned as u32));
+            .unwrap_or_else(|| panic_with_error!(env, ContractError::SnapshotPruned));
+            .unwrap_or_else(|| panic_with_error!(env, &ContractError::SnapshotPruned));
 
         let current_admin: Option<Address> = env.storage().instance().get(&DataKey::Admin);
 
@@ -1928,10 +1947,10 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::PendingAdminRestore)
-            .unwrap_or_else(|| panic!("No pending admin restore found"));
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::RestoreNotPending));
 
         if pending.snapshot_id != snapshot_id {
-            panic!("Snapshot ID does not match pending restore");
+            panic_with_error!(&env, &ContractError::RestoreSnapshotMismatch);
         }
 
         // The proposed new admin must authorize this
@@ -1945,14 +1964,14 @@ impl GrainlifyContract {
             env.storage()
                 .instance()
                 .remove(&DataKey::PendingAdminRestore);
-            panic!("Pending admin restore has expired");
+            panic_with_error!(&env, &ContractError::RestoreExpired);
         }
 
         let snapshot: CoreConfigSnapshot = env
             .storage()
             .instance()
             .get(&DataKey::ConfigSnapshot(snapshot_id))
-            .unwrap_or_else(|| panic!("Snapshot not found"));
+            .unwrap_or_else(|| panic_with_error!(&env, &ContractError::ConfigSnapshotNotFound));
 
         Self::apply_snapshot_restore(&env, &snapshot);
 
@@ -2167,7 +2186,7 @@ impl GrainlifyContract {
 
         if !existed {
             if index.len() >= MAX_DEPLOYED_CONTRACTS {
-                panic!("Registry full");
+                panic_with_error!(&env, &ContractError::RegistryFull);
             }
             index.push_back(address.clone());
         }
@@ -2254,7 +2273,7 @@ impl GrainlifyContract {
         let total = index.len();
         let off = offset.unwrap_or(0);
         if off > total {
-            panic!("Offset exceeds registry size");
+            panic_with_error!(&env, &ContractError::InvalidPagination);
         }
 
         let lim = limit.unwrap_or(total.saturating_sub(off));
@@ -2357,7 +2376,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         Self::require_not_read_only(&env);
         let ts = env.ledger().timestamp();
@@ -2421,7 +2440,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         env.storage()
             .instance()
@@ -2446,6 +2465,8 @@ impl GrainlifyContract {
         MultiSig::init(&env, signers, threshold);
         env.storage().instance().set(&DataKey::Version, &VERSION);
         env.storage().instance().set(&DataKey::ReadOnlyMode, &false);
+        // Multisig `init` has no single authenticated admin caller, so it does
+        // not call `monitoring::track_operation` (unlike the admin-based init paths).
         Self::emit_build_info_event(
             &env,
             symbol_short!("msig_init"),
@@ -2468,7 +2489,8 @@ impl GrainlifyContract {
         env.storage()
             .instance()
             .set(&DataKey::NetworkId, &network_id);
-        Self::emit_build_info_event(&env, symbol_short!("net_init"), Some(admin), 0, 0);
+        Self::emit_build_info_event(&env, symbol_short!("net_init"), Some(admin.clone()), 0, 0);
+        monitoring::track_operation(&env, symbol_short!("init"), admin, true);
     }
 
     /// Initialize with governance configuration.
@@ -2480,7 +2502,10 @@ impl GrainlifyContract {
         if config.quorum_percentage == 0 || config.quorum_percentage > 10000 {
             panic!("Invalid quorum percentage");
         }
-        if config.approval_threshold < 5000 || config.approval_threshold > 10000 {
+        if config.approval_threshold < 5000 {
+            panic!("Approval threshold too low");
+        }
+        if config.approval_threshold > 10000 {
             panic!("Invalid approval threshold");
         }
         env.storage().instance().set(&DataKey::Admin, &admin);
@@ -2492,7 +2517,8 @@ impl GrainlifyContract {
         env.storage()
             .instance()
             .set(&governance::PROPOSAL_COUNT, &0u32);
-        Self::emit_build_info_event(&env, symbol_short!("gov_init"), Some(admin), 0, 0);
+        Self::emit_build_info_event(&env, symbol_short!("gov_init"), Some(admin.clone()), 0, 0);
+        monitoring::track_operation(&env, symbol_short!("init"), admin, true);
     }
 
     // ========================================================================
@@ -2516,6 +2542,9 @@ impl GrainlifyContract {
 
     /// Approve a pending upgrade proposal. Starts the timelock when threshold is met.
     pub fn approve_upgrade(env: Env, proposal_id: u64, signer: Address) {
+        if MultiSig::is_contract_paused(&env) {
+            panic!("Contract is paused");
+        }
         MultiSig::approve(&env, proposal_id, signer);
         // Start timelock if threshold is now met and not already started
         if MultiSig::can_execute(&env, proposal_id)
@@ -2619,7 +2648,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         Self::require_not_read_only(&env);
         let commitment = MigrationCommitment {
@@ -2718,7 +2747,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         Self::require_not_read_only(&env);
 
@@ -2736,10 +2765,10 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::MigrationCommitment(target_version))
-            .unwrap_or_else(|| panic!("{}", ContractError::MigrationCommitmentNotFound as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::MigrationCommitmentNotFound));
 
         if commitment.hash != migration_hash {
-            panic!("{}", ContractError::MigrationHashMismatch as u32);
+            panic_with_error!(&env, ContractError::MigrationHashMismatch);
         }
 
         let current_version: u32 = env.storage().instance().get(&DataKey::Version).unwrap_or(1);

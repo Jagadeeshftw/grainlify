@@ -129,6 +129,7 @@ fn serialization_compatibility_public_types_and_events() {
         opened_at: 200,
         failure_threshold: 3,
         success_threshold: 1,
+        recovery_window: 300,
     };
 
     let samples: &[(&str, Val)] = &[
@@ -142,6 +143,8 @@ fn serialization_compatibility_public_types_and_events() {
                 payout_fixed_fee: 0,
                 fee_recipient: fee_recipient.clone(),
                 fee_enabled: true,
+                fee_waivers: 0,
+                insurance_reserve_bps: 0,
             }
             .into_val(&env),
         ),
@@ -193,6 +196,9 @@ fn serialization_compatibility_public_types_and_events() {
                 refund_paused: true,
                 pause_reason: Some(SdkString::from_str(&env, "maintenance")),
                 paused_at: 1,
+                lock_unpause_at: None,
+                release_unpause_at: None,
+                refund_unpause_at: None,
             }
             .into_val(&env),
         ),
@@ -299,6 +305,7 @@ fn serialization_compatibility_public_types_and_events() {
                 failure_threshold: 3,
                 success_threshold: 1,
                 max_error_log: 10,
+                recovery_window: 300,
             }
             .into_val(&env),
         ),

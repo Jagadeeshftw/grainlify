@@ -6,7 +6,7 @@
 //! 1. `create_config_snapshot` is blocked in read-only mode.
 //! 2. `restore_config_snapshot` is blocked in read-only mode.
 //! 3. `confirm_admin_restore` is blocked in read-only mode.
-//! 4. Restoring a pruned snapshot panics with a clear message.
+//! 4. Restoring a pruned snapshot returns a typed contract error.
 //! 5. Two-step admin restore: `restore_config_snapshot` with an admin change
 //!    creates a `PendingAdminRestore` instead of applying immediately.
 //! 6. `confirm_admin_restore` finalises the pending restore when called by
@@ -152,9 +152,7 @@ fn test_confirm_admin_restore_blocked_in_read_only_mode() {
 // ============================================================================
 
 #[test]
-#[should_panic(expected = "Snapshot not found or has been pruned")]
-// TODO(ci): re-enable — contract panics with error code 107, test expects "Snapshot not found or has been pruned"
-#[ignore]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_restore_pruned_snapshot_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -208,7 +206,7 @@ fn test_restore_same_admin_applies_immediately() {
 // ============================================================================
 
 #[test]
-#[should_panic(expected = "No pending admin restore found")]
+#[should_panic(expected = "Error(Contract, #115)")]
 fn test_confirm_admin_restore_no_pending_panics() {
     let env = Env::default();
     env.mock_all_auths();

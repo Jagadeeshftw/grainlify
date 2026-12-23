@@ -1764,6 +1764,14 @@
       ]
     },
     {
+      "type": "TwaStorageKey",
+      "kind": "enum",
+      "encoding": [
+        "TwaLastLock",
+        "TwaBucket(u32)"
+      ]
+    },
+    {
       "type": "DataKey",
       "kind": "enum",
       "encoding": [
@@ -1815,7 +1823,8 @@
         "InsuranceReserve",
         "LifecycleTimeline(String)",
         "ProgramAccessSignal(String)",
-        "MetadataFacetIndex(Symbol, String)"
+        "MetadataFacetIndex(Symbol, String)",
+        "Twa(TwaStorageKey)"
       ]
     },
     {
@@ -2413,6 +2422,58 @@
       "xdr_sha256": "76f32280598f810d2bb731cdc22c9e6ad1aa505c00b9de44a3f542aca8985574"
     },
     {
+      "type": "TwaBucket",
+      "kind": "struct",
+      "encoding": [
+        [
+          "period_id",
+          "u64"
+        ],
+        [
+          "sum_lock_amount",
+          "i128"
+        ],
+        [
+          "lock_count",
+          "u64"
+        ],
+        [
+          "sum_settlement_time",
+          "u64"
+        ],
+        [
+          "settlement_count",
+          "u64"
+        ]
+      ]
+    },
+    {
+      "type": "TimeWeightedMetrics",
+      "kind": "struct",
+      "encoding": [
+        [
+          "window_secs",
+          "u64"
+        ],
+        [
+          "avg_lock_size",
+          "i128"
+        ],
+        [
+          "avg_settlement_time_secs",
+          "u64"
+        ],
+        [
+          "lock_count",
+          "u64"
+        ],
+        [
+          "settlement_count",
+          "u64"
+        ]
+      ]
+    },
+    {
       "type": "LockItem",
       "kind": "struct",
       "encoding": [
@@ -2557,6 +2618,14 @@
     {
       "name": "ReadOnlyMode",
       "type": "bool"
+    },
+    {
+      "name": "TwaLastLock",
+      "type": "u64"
+    },
+    {
+      "name": "TwaBucket",
+      "type": "TwaBucket"
     }
   ]
 }

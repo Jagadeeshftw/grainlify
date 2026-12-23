@@ -308,7 +308,7 @@ fn test_compare_snapshots_detects_multiple_changes() {
 
 /// Panics when from_id does not exist.
 #[test]
-#[should_panic(expected = "Snapshot not found: from_id")]
+#[should_panic(expected = "Error(Contract, #113)")]
 fn test_compare_snapshots_panics_on_missing_from() {
     let env = Env::default();
     env.mock_all_auths();
@@ -321,7 +321,7 @@ fn test_compare_snapshots_panics_on_missing_from() {
 
 /// Panics when to_id does not exist.
 #[test]
-#[should_panic(expected = "Snapshot not found: to_id")]
+#[should_panic(expected = "Error(Contract, #113)")]
 fn test_compare_snapshots_panics_on_missing_to() {
     let env = Env::default();
     env.mock_all_auths();

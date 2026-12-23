@@ -16,6 +16,7 @@ import {
   getContractErrorMessage,
   BOUNTY_ESCROW_ERROR_MAP,
   GOVERNANCE_ERROR_MAP,
+  GRAINLIFY_CORE_ERROR_MAP,
   CIRCUIT_BREAKER_ERROR_MAP,
 } from "../errors";
 
@@ -72,8 +73,8 @@ function readRustErrorConstants(relativePath: string): number[] {
 // this regression guard tracks only the on-chain contract's canonical values.
 const BOUNTY_ESCROW_DISCRIMINANTS: number[] = [
   1, 2, 6, 7, 13, 14, 16, 18, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32, 34, 35,
-  36, 37, 39, 40, 41, 43, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 201,
-  202, 203,
+  36, 37, 39, 40, 41, 43, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 67,
+  68, 69, 70, 71, 72, 201, 202, 203,
 ];
 
 /** contracts/grainlify-core/src/governance.rs — Error enum */
@@ -186,6 +187,45 @@ describe("Numeric error code tables", () => {
       for (const code of GOVERNANCE_DISCRIMINANTS) {
         expect(GOVERNANCE_ERROR_MAP[code]).toBeDefined();
       }
+    });
+
+    describe("Grainlify Core", () => {
+      const discriminants = [
+        1, 2, 3, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113,
+        114, 115, 116, 117, 118,
+      ];
+
+      it("maps every ContractError discriminant", () => {
+        for (const code of discriminants) {
+          expect(GRAINLIFY_CORE_ERROR_MAP[code]).toBeDefined();
+        }
+      });
+
+      it("resolves every code via parseContractErrorByCode", () => {
+        for (const code of discriminants) {
+          const err = parseContractErrorByCode(code, "grainlify_core");
+          expect(err).toBeInstanceOf(ContractError);
+          expect(err.code).not.toBe("CONTRACT_ERROR");
+          expect(err.contractErrorCode).toBe(code);
+        }
+      });
+
+      it("resolves numeric host errors when the contract is provided", () => {
+        const err = parseContractError(
+          new Error("Error(Contract, #109)"),
+          "grainlify_core",
+        );
+        expect(err.code).toBe(
+          ContractErrorCode.CORE_CONFIG_CHANGE_NOT_FOUND,
+        );
+        expect(err.contractErrorCode).toBe(109);
+      });
+
+      it("returns a generic error for unmapped codes", () => {
+        const err = parseContractErrorByCode(999, "grainlify_core");
+        expect(err.code).toBe("CONTRACT_ERROR");
+        expect(err.contractErrorCode).toBe(999);
+      });
     });
 
     it("resolves via parseContractErrorByCode", () => {
@@ -389,7 +429,8 @@ describe("Enum size regression guards", () => {
   it("ContractErrorCode has the expected number of values", () => {
     const count = Object.keys(ContractErrorCode).length;
     // Update this if the unified registry gains or removes codes.
-    expect(count).toBe(82);
+    expect(count).toBe(121);
+    expect(count).toBe(103);
   });
 
   it("BOUNTY_ESCROW_ERROR_MAP has the expected number of entries", () => {

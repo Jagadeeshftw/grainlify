@@ -367,6 +367,36 @@ pub const EVENT_PAYLOAD_FIXTURES: &[EventPayloadFixture] = &[
         ],
     },
     EventPayloadFixture {
+        name: "AmountPolicyUpdated",
+        has_version_field: true,
+        fields: &[
+            FieldFixture {
+                name: "version",
+                ty: "u32",
+            },
+            FieldFixture {
+                name: "admin",
+                ty: "Address",
+            },
+            FieldFixture {
+                name: "min_amount",
+                ty: "i128",
+            },
+            FieldFixture {
+                name: "max_amount",
+                ty: "i128",
+            },
+            FieldFixture {
+                name: "enabled",
+                ty: "bool",
+            },
+            FieldFixture {
+                name: "timestamp",
+                ty: "u64",
+            },
+        ],
+    },
+    EventPayloadFixture {
         name: "FeeCollected",
         has_version_field: true,
         fields: &[

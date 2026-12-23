@@ -34,6 +34,12 @@ Below are all storage keys utilized by the contract.
 | `PROGRAM_REGISTRY` | (Symbol) | Instance | `Vec<String>` | Registry of program ids |
 | `CircuitBreakerKey::ErrorLog` | `ErrorLog` | Persistent | `Vec<ErrorEntry>` | Hot circuit failure log capped at 50 entries |
 | `CircuitBreakerKey::ErrorArchive(String)` | `ErrorArchive(program_id)` | Persistent | `CompactFailureArchive` | Per-program compact archive of pruned failure timestamps, error codes, and failure counts |
+| `DataKey::Twa(TwaStorageKey::TwaLastLock)` | `Twa(TwaLastLock)` | Instance | `u64` | Ledger timestamp of the most recent successful lock (TWA settlement-time baseline) |
+| `DataKey::Twa(TwaStorageKey::TwaBucket(i))` | `Twa(TwaBucket(i))` | Instance | `TwaBucket` | 24 hourly TWA buckets keyed by `period_id % 24`; stale periods are reset on write and skipped on read |
+
+`TwaStorageKey` is nested inside the single `DataKey::Twa` variant so the
+`DataKey` enum stays at the 50-case `ScSpecUdtUnionCaseV0` limit and existing
+discriminants do not move.
 
 ## Type-Layout Fixture (CI-enforced)
 

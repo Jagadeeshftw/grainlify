@@ -1,0 +1,370 @@
+[
+  {
+    "name": "BountyEscrowInitialized",
+    "source": "contracts/bounty_escrow/contracts/escrow/src/event_payload_fixtures.rs",
+    "fields": [
+      {
+        "name": "version",
+        "type": "u32"
+      },
+      {
+        "name": "admin",
+        "type": "Address"
+      },
+      {
+        "name": "token",
+        "type": "Address"
+      },
+      {
+        "name": "timestamp",
+        "type": "u64"
+      }
+    ],
+    "version": 2,
+    "topic": [
+      "AAAADwAAAARpbml0"
+    ],
+    "value": "AAAAEQAAAAEAAAAEAAAADwAAAAVhZG1pbgAAAAAAABIAAAAAAAAAAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAADwAAAAl0aW1lc3RhbXAAAAAAAAAFACAAAAAAAAEAAAAPAAAABXRva2VuAAAAAAAAEgAAAAECAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgAAAA8AAAAHdmVyc2lvbgAAAAADAAAAAg==",
+    "expected": {
+      "admin": "GAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQDZ7H",
+      "token": "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ",
+      "timestamp": {
+        "$bigint": "9007199254740993"
+      }
+    }
+  },
+  {
+    "name": "FundsLocked",
+    "source": "contracts/bounty_escrow/contracts/escrow/src/event_payload_fixtures.rs",
+    "fields": [
+      {
+        "name": "version",
+        "type": "u32"
+      },
+      {
+        "name": "bounty_id",
+        "type": "u64"
+      },
+      {
+        "name": "amount",
+        "type": "i128"
+      },
+      {
+        "name": "depositor",
+        "type": "Address"
+      },
+      {
+        "name": "deadline",
+        "type": "u64"
+      },
+      {
+        "name": "correlation_id",
+        "type": "Option<CorrelationId>"
+      }
+    ],
+    "version": 2,
+    "topic": [
+      "AAAADwAAAAZmX2xvY2sAAA==",
+      "AAAABQAgAAAAAAAB"
+    ],
+    "value": "AAAAEQAAAAEAAAAGAAAADwAAAAZhbW91bnQAAAAAAAoAAAAQAAAAAAAAAAAAAAB7AAAADwAAAAlib3VudHlfaWQAAAAAAAAFACAAAAAAAAEAAAAPAAAADmNvcnJlbGF0aW9uX2lkAAAAAAANAAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAADwAAAAhkZWFkbGluZQAAAAUAIAAAAAAAAQAAAA8AAAAJZGVwb3NpdG9yAAAAAAAAEgAAAAAAAAAAAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEAAAAPAAAAB3ZlcnNpb24AAAAAAwAAAAI=",
+    "expected": {
+      "bounty_id": {
+        "$bigint": "9007199254740993"
+      },
+      "amount": {
+        "$bigint": "1267650600228229401496703205499"
+      },
+      "depositor": "GAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQDZ7H",
+      "deadline": {
+        "$bigint": "9007199254740993"
+      },
+      "correlation_id": {
+        "$bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+      }
+    }
+  },
+  {
+    "name": "FundsReleased",
+    "source": "contracts/bounty_escrow/contracts/escrow/src/event_payload_fixtures.rs",
+    "fields": [
+      {
+        "name": "version",
+        "type": "u32"
+      },
+      {
+        "name": "bounty_id",
+        "type": "u64"
+      },
+      {
+        "name": "amount",
+        "type": "i128"
+      },
+      {
+        "name": "recipient",
+        "type": "Address"
+      },
+      {
+        "name": "timestamp",
+        "type": "u64"
+      },
+      {
+        "name": "correlation_id",
+        "type": "Option<CorrelationId>"
+      }
+    ],
+    "version": 2,
+    "topic": [
+      "AAAADwAAAAVmX3JlbAAAAA==",
+      "AAAABQAgAAAAAAAB"
+    ],
+    "value": "AAAAEQAAAAEAAAAGAAAADwAAAAZhbW91bnQAAAAAAAoAAAAQAAAAAAAAAAAAAAB7AAAADwAAAAlib3VudHlfaWQAAAAAAAAFACAAAAAAAAEAAAAPAAAADmNvcnJlbGF0aW9uX2lkAAAAAAANAAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAADwAAAAlyZWNpcGllbnQAAAAAAAASAAAAAAAAAAABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAAA8AAAAJdGltZXN0YW1wAAAAAAAABQAgAAAAAAABAAAADwAAAAd2ZXJzaW9uAAAAAAMAAAAC",
+    "expected": {
+      "bounty_id": {
+        "$bigint": "9007199254740993"
+      },
+      "amount": {
+        "$bigint": "1267650600228229401496703205499"
+      },
+      "recipient": "GAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQDZ7H",
+      "timestamp": {
+        "$bigint": "9007199254740993"
+      },
+      "correlation_id": {
+        "$bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+      }
+    }
+  },
+  {
+    "name": "FundsRefunded",
+    "source": "contracts/bounty_escrow/contracts/escrow/src/event_payload_fixtures.rs",
+    "fields": [
+      {
+        "name": "version",
+        "type": "u32"
+      },
+      {
+        "name": "bounty_id",
+        "type": "u64"
+      },
+      {
+        "name": "amount",
+        "type": "i128"
+      },
+      {
+        "name": "refund_to",
+        "type": "Address"
+      },
+      {
+        "name": "timestamp",
+        "type": "u64"
+      },
+      {
+        "name": "trigger_type",
+        "type": "RefundTriggerType"
+      },
+      {
+        "name": "correlation_id",
+        "type": "Option<CorrelationId>"
+      }
+    ],
+    "version": 2,
+    "topic": [
+      "AAAADwAAAAVmX3JlZgAAAA==",
+      "AAAABQAgAAAAAAAB"
+    ],
+    "value": "AAAAEQAAAAEAAAAHAAAADwAAAAZhbW91bnQAAAAAAAoAAAAQAAAAAAAAAAAAAAB7AAAADwAAAAlib3VudHlfaWQAAAAAAAAFACAAAAAAAAEAAAAPAAAADmNvcnJlbGF0aW9uX2lkAAAAAAANAAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAADwAAAAlyZWZ1bmRfdG8AAAAAAAASAAAAAAAAAAABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAAA8AAAAJdGltZXN0YW1wAAAAAAAABQAgAAAAAAABAAAADwAAAAx0cmlnZ2VyX3R5cGUAAAAQAAAAAQAAAAEAAAAPAAAAD0RlYWRsaW5lRXhwaXJlZAAAAAAPAAAAB3ZlcnNpb24AAAAAAwAAAAI=",
+    "expected": {
+      "bounty_id": {
+        "$bigint": "9007199254740993"
+      },
+      "amount": {
+        "$bigint": "1267650600228229401496703205499"
+      },
+      "refund_to": "GAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQDZ7H",
+      "timestamp": {
+        "$bigint": "9007199254740993"
+      },
+      "trigger_type": "DeadlineExpired",
+      "correlation_id": {
+        "$bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+      }
+    }
+  },
+  {
+    "name": "FeeCollected",
+    "source": "contracts/bounty_escrow/contracts/escrow/src/event_payload_fixtures.rs",
+    "fields": [
+      {
+        "name": "version",
+        "type": "u32"
+      },
+      {
+        "name": "operation_type",
+        "type": "FeeOperationType"
+      },
+      {
+        "name": "amount",
+        "type": "i128"
+      },
+      {
+        "name": "fee_rate",
+        "type": "i128"
+      },
+      {
+        "name": "fee_fixed",
+        "type": "i128"
+      },
+      {
+        "name": "recipient",
+        "type": "Address"
+      },
+      {
+        "name": "timestamp",
+        "type": "u64"
+      }
+    ],
+    "version": 2,
+    "topic": [
+      "AAAADwAAAANmZWUA"
+    ],
+    "value": "AAAAEQAAAAEAAAAHAAAADwAAAAZhbW91bnQAAAAAAAoAAAAQAAAAAAAAAAAAAAB7AAAADwAAAAlmZWVfZml4ZWQAAAAAAAAKAAAAEAAAAAAAAAAAAAAAewAAAA8AAAAIZmVlX3JhdGUAAAAKAAAAEAAAAAAAAAAAAAAAewAAAA8AAAAOb3BlcmF0aW9uX3R5cGUAAAAAABAAAAABAAAAAQAAAA8AAAAHUmVsZWFzZQAAAAAPAAAACXJlY2lwaWVudAAAAAAAABIAAAAAAAAAAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAADwAAAAl0aW1lc3RhbXAAAAAAAAAFACAAAAAAAAEAAAAPAAAAB3ZlcnNpb24AAAAAAwAAAAI=",
+    "expected": {
+      "operation_type": "Release",
+      "amount": {
+        "$bigint": "1267650600228229401496703205499"
+      },
+      "fee_rate": {
+        "$bigint": "1267650600228229401496703205499"
+      },
+      "fee_fixed": {
+        "$bigint": "1267650600228229401496703205499"
+      },
+      "recipient": "GAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQDZ7H",
+      "timestamp": {
+        "$bigint": "9007199254740993"
+      }
+    }
+  },
+  {
+    "name": "PauseStateChanged",
+    "source": "contracts/bounty_escrow/contracts/escrow/src/lib.rs",
+    "fields": [
+      {
+        "name": "operation",
+        "type": "Symbol"
+      },
+      {
+        "name": "paused",
+        "type": "bool"
+      },
+      {
+        "name": "admin",
+        "type": "Address"
+      },
+      {
+        "name": "reason",
+        "type": "Option<soroban_sdk::String>"
+      },
+      {
+        "name": "timestamp",
+        "type": "u64"
+      }
+    ],
+    "version": null,
+    "topic": [
+      "AAAADwAAAAVwYXVzZQAAAA==",
+      "AAAADwAAAARsb2Nr"
+    ],
+    "value": "AAAAEQAAAAEAAAAFAAAADwAAAAVhZG1pbgAAAAAAABIAAAAAAAAAAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAADwAAAAlvcGVyYXRpb24AAAAAAAAPAAAABGxvY2sAAAAPAAAABnBhdXNlZAAAAAAAAAAAAAEAAAAPAAAABnJlYXNvbgAAAAAAAQAAAA8AAAAJdGltZXN0YW1wAAAAAAAABQAgAAAAAAAB",
+    "expected": {
+      "operation": "lock",
+      "paused": true,
+      "admin": "GAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQDZ7H",
+      "reason": null,
+      "timestamp": {
+        "$bigint": "9007199254740993"
+      }
+    }
+  },
+  {
+    "name": "MaintenanceModeChanged",
+    "source": "contracts/bounty_escrow/contracts/escrow/src/event_payload_fixtures.rs",
+    "fields": [
+      {
+        "name": "enabled",
+        "type": "bool"
+      },
+      {
+        "name": "reason",
+        "type": "Option<soroban_sdk::String>"
+      },
+      {
+        "name": "admin",
+        "type": "Address"
+      },
+      {
+        "name": "timestamp",
+        "type": "u64"
+      }
+    ],
+    "version": null,
+    "topic": [
+      "AAAADwAAAAVtYWludAAAAA=="
+    ],
+    "value": "AAAAEQAAAAEAAAAEAAAADwAAAAVhZG1pbgAAAAAAABIAAAAAAAAAAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAADwAAAAdlbmFibGVkAAAAAAAAAAABAAAADwAAAAZyZWFzb24AAAAAAAEAAAAPAAAACXRpbWVzdGFtcAAAAAAAAAUAIAAAAAAAAQ==",
+    "expected": {
+      "enabled": true,
+      "reason": null,
+      "admin": "GAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQDZ7H",
+      "timestamp": {
+        "$bigint": "9007199254740993"
+      }
+    }
+  },
+  {
+    "name": "MaintenanceModeChangedV2",
+    "source": "contracts/bounty_escrow/contracts/escrow/src/event_payload_fixtures.rs",
+    "fields": [
+      {
+        "name": "version",
+        "type": "u32"
+      },
+      {
+        "name": "previous_enabled",
+        "type": "bool"
+      },
+      {
+        "name": "enabled",
+        "type": "bool"
+      },
+      {
+        "name": "reason",
+        "type": "Option<soroban_sdk::String>"
+      },
+      {
+        "name": "admin",
+        "type": "Address"
+      },
+      {
+        "name": "timestamp",
+        "type": "u64"
+      }
+    ],
+    "version": 2,
+    "topic": [
+      "AAAADwAAAAVtYWludAAAAA==",
+      "AAAADwAAAAJ2MgAA"
+    ],
+    "value": "AAAAEQAAAAEAAAAGAAAADwAAAAVhZG1pbgAAAAAAABIAAAAAAAAAAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAADwAAAAdlbmFibGVkAAAAAAAAAAABAAAADwAAABBwcmV2aW91c19lbmFibGVkAAAAAAAAAAAAAAAPAAAABnJlYXNvbgAAAAAAAQAAAA8AAAAJdGltZXN0YW1wAAAAAAAABQAgAAAAAAABAAAADwAAAAd2ZXJzaW9uAAAAAAMAAAAC",
+    "expected": {
+      "previous_enabled": false,
+      "enabled": true,
+      "reason": null,
+      "admin": "GAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQDZ7H",
+      "timestamp": {
+        "$bigint": "9007199254740993"
+      }
+    }
+  }
+]
