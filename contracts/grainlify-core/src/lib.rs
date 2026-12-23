@@ -1084,7 +1084,8 @@ impl GrainlifyContract {
             .instance()
             .set(&DataKey::LivenessSchemaVersion, &LIVENESS_SCHEMA_VERSION);
 
-        Self::emit_build_info_event(&env, symbol_short!("adm_init"), Some(admin), 0, 0);
+        Self::emit_build_info_event(&env, symbol_short!("adm_init"), Some(admin.clone()), 0, 0);
+        monitoring::track_operation(&env, symbol_short!("init"), admin, true);
     }
 
     // ========================================================================
@@ -2446,6 +2447,8 @@ impl GrainlifyContract {
         MultiSig::init(&env, signers, threshold);
         env.storage().instance().set(&DataKey::Version, &VERSION);
         env.storage().instance().set(&DataKey::ReadOnlyMode, &false);
+        // Multisig `init` has no single authenticated admin caller, so it does
+        // not call `monitoring::track_operation` (unlike the admin-based init paths).
         Self::emit_build_info_event(
             &env,
             symbol_short!("msig_init"),
@@ -2468,7 +2471,8 @@ impl GrainlifyContract {
         env.storage()
             .instance()
             .set(&DataKey::NetworkId, &network_id);
-        Self::emit_build_info_event(&env, symbol_short!("net_init"), Some(admin), 0, 0);
+        Self::emit_build_info_event(&env, symbol_short!("net_init"), Some(admin.clone()), 0, 0);
+        monitoring::track_operation(&env, symbol_short!("init"), admin, true);
     }
 
     /// Initialize with governance configuration.
@@ -2492,7 +2496,8 @@ impl GrainlifyContract {
         env.storage()
             .instance()
             .set(&governance::PROPOSAL_COUNT, &0u32);
-        Self::emit_build_info_event(&env, symbol_short!("gov_init"), Some(admin), 0, 0);
+        Self::emit_build_info_event(&env, symbol_short!("gov_init"), Some(admin.clone()), 0, 0);
+        monitoring::track_operation(&env, symbol_short!("init"), admin, true);
     }
 
     // ========================================================================

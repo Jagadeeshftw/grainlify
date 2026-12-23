@@ -414,8 +414,6 @@ fn test_monitoring_views_are_safe_on_empty_state() {
 }
 
 #[test]
-// TODO(ci): re-enable — monitoring counters do not match (init is not tracked as an operation / unique-user count off by one)
-#[ignore]
 fn test_monitoring_views_report_initialized_state() {
     let env = Env::default();
     env.mock_all_auths();
@@ -437,8 +435,6 @@ fn test_monitoring_views_report_initialized_state() {
 }
 
 #[test]
-// TODO(ci): re-enable — monitoring counters do not match (init is not tracked as an operation / unique-user count off by one)
-#[ignore]
 fn test_monitoring_unique_user_count_is_bounded() {
     let env = Env::default();
     env.mock_all_auths();
