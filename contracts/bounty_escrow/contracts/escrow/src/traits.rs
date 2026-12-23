@@ -178,7 +178,7 @@ pub trait PauseInterface {
 /// that implements this trait without needing to know its concrete type.
 ///
 /// Fee rates are expressed as basis-point-style fixed-point integers where
-/// `10_000` == 100 %.  See [crate::token_math::MAX_FEE_RATE] for the
+/// `10_000` == 100 %.  See [crate::MAX_FEE_RATE] for the
 /// enforced ceiling.
 #[allow(dead_code)]
 pub trait FeeInterface {
