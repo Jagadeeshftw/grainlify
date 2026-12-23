@@ -400,6 +400,10 @@ mod test_set_paused_idempotency;
 mod role_separation_test;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod test_error_discrimination;
+#[cfg(test)]
+mod test_deterministic_error_ordering;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Read-only mode types (referenced by test_read_only_mode.rs)
