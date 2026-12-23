@@ -179,6 +179,7 @@ pub use dynamic_pricing::{
 };
 mod types;
 pub use types::*;
+mod twa;
 
 mod anti_abuse {
     use soroban_sdk::{symbol_short, Address, Env, Symbol};
@@ -2040,6 +2041,8 @@ impl ProgramEscrowContract {
                 .instance()
                 .set(&program_key_sync, &program_data);
         }
+
+        twa::record_lock(&env, amount);
 
         // Emit FundsLocked event
         env.events().publish(
@@ -5495,6 +5498,10 @@ impl ProgramEscrowContract {
             );
         }
 
+        // Record TWA settlement activity only after every transfer and state
+        // write succeeded (CEI).
+        twa::record_settlement(&env, recipients.len() as u64);
+
         // Emit BatchPayout event.
         env.events().publish(
             (BATCH_PAYOUT,),
@@ -5800,6 +5807,10 @@ impl ProgramEscrowContract {
                 executor,
             );
         }
+
+        // Record TWA settlement activity only after transfers and state writes
+        // succeeded (CEI).
+        twa::record_settlement(&env, 1);
 
         env.events().publish(
             (PAYOUT,),
@@ -6815,6 +6826,8 @@ impl ProgramEscrowContract {
             }
         }
 
+        twa::record_lock(&env, amount);
+
         env.events().publish(
             (FUNDS_LOCKED,),
             FundsLockedEvent {
@@ -6868,6 +6881,8 @@ impl ProgramEscrowContract {
                 env.storage().instance().set(&PROGRAM_DATA, &program_data);
             }
         }
+
+        twa::record_settlement(&env, 1);
 
         env.events()
             .publish((symbol_short!("Payout"),), (program_id, recipient, amount));
@@ -7230,6 +7245,11 @@ impl ProgramEscrowContract {
         Self::paginate_filtered(&env, history, offset, limit, |record| {
             record.recipient == recipient
         })
+    }
+
+    /// Return time-weighted average metrics over the rolling 24-hour window.
+    pub fn get_time_weighted_metrics(env: Env) -> TimeWeightedMetrics {
+        twa::snapshot(&env)
     }
 
     /// Get aggregate statistics for the program
@@ -8219,6 +8239,8 @@ mod release_schedule_host;
 
 #[cfg(test)]
 mod test_event_schema;
+#[cfg(test)]
+mod test_time_weighted_metrics;
 
 #[cfg(test)]
 mod recipient_index_tests;
