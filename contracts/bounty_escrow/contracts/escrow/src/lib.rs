@@ -308,6 +308,9 @@ pub enum Error {
     EmptyField = 71,
     /// Returned when a string field or tag exceeds the maximum allowed length.
     FieldTooLong = 72,
+    /// Not enough multisig approvals have been recorded via `approve_large_release`
+    /// to satisfy the current `required_signatures` threshold.
+    InsufficientApprovals = 67,
 }
 
 /// Timelock-specific error aliases.

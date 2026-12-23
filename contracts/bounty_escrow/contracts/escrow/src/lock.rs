@@ -751,6 +751,27 @@ pub fn publish(env: Env, bounty_id: u64) -> Result<(), Error> {
 }
 
 /// Update multisig configuration (admin only)
+/// Update the multisig configuration used to gate large-amount releases.
+///
+/// # Threshold-change semantics for already-queued releases
+///
+/// The `required_signatures` value stored here is the **live** threshold: it is
+/// evaluated at the moment `execute_queued_release` is called, not at the moment
+/// the release was queued.  This means:
+///
+/// * **Lowering** `required_signatures` can make a previously-blocked queued
+///   release immediately executable once the timelock has elapsed.
+/// * **Raising** `required_signatures` will block a queued release that already
+///   had enough approvals under the old threshold until the new count is met.
+///
+/// This "current-config-wins" rule was adopted in resolution of issue #1465.
+/// It gives admins a last-resort lever to tighten or relax multisig policy
+/// without having to cancel and re-queue individual releases.
+///
+/// # Errors
+/// * [`Error::NotInitialized`] — `init` has not been called.
+/// * [`Error::InvalidAmount`] — `required_signatures` exceeds the number of
+///   provided signers.
 pub fn update_multisig_config(
     env: Env,
     threshold_amount: i128,
