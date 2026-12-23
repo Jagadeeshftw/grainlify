@@ -357,6 +357,9 @@ mod test_payout_splits;
 
 #[cfg(test)]
 mod test_program_admin;
+
+#[cfg(test)]
+mod test_delegate_audit;
 #[cfg(test)]
 mod test_program_allowlist;
 #[cfg(test)]
