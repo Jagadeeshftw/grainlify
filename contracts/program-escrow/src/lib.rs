@@ -1889,6 +1889,9 @@ mod test_program_queries;
 mod test_set_paused_idempotency;
 #[cfg(test)]
 mod role_separation_test;
+mod storage_collision_tests;
+#[cfg(test)]
+mod test_storage_layout;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -3759,6 +3762,9 @@ impl ProgramEscrowContract {
         env.storage()
             .instance()
             .set(&DataKey::MaintenanceMode, &false);
+        env.storage()
+            .instance()
+            .set(&DataKey::ReadOnlyMode, &false);
         env.storage().instance().set(
             &DataKey::PauseFlags,
             &PauseFlags {
@@ -3813,6 +3819,54 @@ impl ProgramEscrowContract {
     /// Returns the current admin address, if set.
     pub fn get_admin(env: Env) -> Option<Address> {
         env.storage().instance().get(&DataKey::Admin)
+    }
+
+    /// Read-only storage-layout self-check.
+    ///
+    /// Returns the current `STORAGE_SCHEMA_VERSION` and whether each core
+    /// instance-storage key written by `initialize_contract` is present and
+    /// readable. Operators and upgrade scripts can call this view to confirm
+    /// that a deployed contract matches the expected layout without mutating
+    /// state.
+    pub fn verify_storage_layout(env: Env) -> StorageLayoutReport {
+        let admin_set = env.storage().instance().has(&DataKey::Admin)
+            && env
+                .storage()
+                .instance()
+                .get::<_, Address>(&DataKey::Admin)
+                .is_some();
+        let pause_flags_set = env.storage().instance().has(&DataKey::PauseFlags)
+            && env
+                .storage()
+                .instance()
+                .get::<_, PauseFlags>(&DataKey::PauseFlags)
+                .is_some();
+        let maintenance_mode_set = env
+            .storage()
+            .instance()
+            .has(&DataKey::MaintenanceMode)
+            && env
+                .storage()
+                .instance()
+                .get::<_, bool>(&DataKey::MaintenanceMode)
+                .is_some();
+        let read_only_mode_set = env
+            .storage()
+            .instance()
+            .has(&DataKey::ReadOnlyMode)
+            && env
+                .storage()
+                .instance()
+                .get::<_, bool>(&DataKey::ReadOnlyMode)
+                .is_some();
+
+        StorageLayoutReport {
+            schema_version: STORAGE_SCHEMA_VERSION,
+            admin_set,
+            pause_flags_set,
+            maintenance_mode_set,
+            read_only_mode_set,
+        }
     }
 
     /// Propose a new admin (two-step rotation, step 1).

@@ -257,7 +257,18 @@
         ]
       }
     ],
-    "view": []
+    "view": [
+      {
+        "name": "verify_storage_layout",
+        "description": "Read-only storage-layout self-check. Returns STORAGE_SCHEMA_VERSION and whether the Admin, PauseFlags, MaintenanceMode and ReadOnlyMode instance keys are present and readable.",
+        "parameters": [],
+        "returns": {
+          "type": "StorageLayoutReport",
+          "description": "Storage layout report with schema_version, admin_set, pause_flags_set, maintenance_mode_set and read_only_mode_set."
+        },
+        "authorization": "none"
+      }
+    ]
   },
   "configuration": {
     "parameters": [],
