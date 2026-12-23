@@ -38,7 +38,8 @@ Items are sorted by ascending `bounty_id` before execution, ensuring determinist
 | `ContractDeprecated` | Contract has been deprecated (lock only) |
 | `InvalidBatchSize` | Batch is empty or exceeds `MAX_BATCH_SIZE` |
 | `DuplicateBountyId` | Same `bounty_id` appears more than once in the batch |
-| `InvalidAmount` | An `amount` field is `<= 0` or outside the configured `AmountPolicy` |
+| `InvalidAmount` | An `amount` field is `<= 0` |
+| `AmountBelowMinimum` / `AmountAboveMaximum` | Lock amount is outside the configured `AmountPolicy` bounds |
 | `BountyExists` | A `bounty_id` in `batch_lock_funds` is already in storage |
 | `BountyNotFound` | A `bounty_id` in `batch_release_funds` does not exist |
 | `FundsNotLocked` | Escrow for that ID exists but is not in `Locked` status |
@@ -103,7 +104,7 @@ Tests: `contracts/escrow/src/test_multi_region_treasury.rs`.
 
 | Area | Behavior |
 |------|----------|
-| Amount policy | Optional inclusive `[min_amount, max_amount]` via `set_amount_policy`; violations return `AmountBelowMinimum` / `AmountAboveMaximum`. `min > max` panics. |
+| Amount policy | Optional inclusive `[min_amount, max_amount]` via `set_amount_policy`; violations return `AmountBelowMinimum` / `AmountAboveMaximum`. `min > max` panics; `(0, 0)` clears the policy. Query with `get_amount_policy`. |
 | Fees | Rates are in basis points; cap is `MAX_FEE_RATE` (5000 = 50%). |
 | Batch size | `MAX_BATCH_SIZE` (20) items per `batch_lock_funds` / `batch_release_funds`. |
 | Deadlines | `u64::MAX` is stored as-is (no-expiry style); past deadlines are allowed at lock time. |

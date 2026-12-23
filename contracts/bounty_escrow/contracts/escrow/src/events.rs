@@ -437,6 +437,38 @@ pub fn emit_oracle_config_updated(env: &Env, event: OracleConfigUpdated) {
     env.events().publish(topics, event.clone());
 }
 
+/// Payload for the [`emit_amount_policy_updated`] event.
+///
+/// Emitted when the admin configures or clears the lock-amount policy via
+/// [`BountyEscrowContract::set_amount_policy`].
+///
+/// ### Topics
+/// | Index | Value |
+/// |-------|-------|
+/// | 0 | `"amt_pol"` |
+///
+/// ### Security notes
+/// - Only the admin can call `set_amount_policy`; this event provides an
+///   on-chain audit trail of policy changes.
+/// - When the policy is cleared, `min_amount` and `max_amount` are `0` and
+///   `enabled` is `false`.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct AmountPolicyUpdated {
+    pub version: u32,
+    pub admin: Address,
+    pub min_amount: i128,
+    pub max_amount: i128,
+    pub enabled: bool,
+    pub timestamp: u64,
+}
+
+/// Emit [`AmountPolicyUpdated`].
+pub fn emit_amount_policy_updated(env: &Env, event: AmountPolicyUpdated) {
+    let topics = (symbol_short!("amt_pol"),);
+    env.events().publish(topics, event.clone());
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // FEE EVENTS
 // ═══════════════════════════════════════════════════════════════════════════════
