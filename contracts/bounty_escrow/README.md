@@ -38,7 +38,8 @@ Items are sorted by ascending `bounty_id` before execution, ensuring determinist
 | `ContractDeprecated` | Contract has been deprecated (lock only) |
 | `InvalidBatchSize` | Batch is empty or exceeds `MAX_BATCH_SIZE` |
 | `DuplicateBountyId` | Same `bounty_id` appears more than once in the batch |
-| `InvalidAmount` | An `amount` field is `<= 0` or outside the configured `AmountPolicy` |
+| `InvalidAmount` | An `amount` field is `<= 0` |
+| `AmountBelowMinimum` / `AmountAboveMaximum` | Lock amount is outside the configured `AmountPolicy` bounds |
 | `BountyExists` | A `bounty_id` in `batch_lock_funds` is already in storage |
 | `BountyNotFound` | A `bounty_id` in `batch_release_funds` does not exist |
 | `FundsNotLocked` | Escrow for that ID exists but is not in `Locked` status |
@@ -103,7 +104,7 @@ Tests: `contracts/escrow/src/test_multi_region_treasury.rs`.
 
 | Area | Behavior |
 |------|----------|
-| Amount policy | Optional inclusive `[min_amount, max_amount]` via `set_amount_policy`; violations return `AmountBelowMinimum` / `AmountAboveMaximum`. `min > max` panics. |
+| Amount policy | Optional inclusive `[min_amount, max_amount]` via `set_amount_policy`; violations return `AmountBelowMinimum` / `AmountAboveMaximum`. `min > max` panics; `(0, 0)` clears the policy. Query with `get_amount_policy`. |
 | Fees | Rates are in basis points; cap is `MAX_FEE_RATE` (5000 = 50%). |
 | Batch size | `MAX_BATCH_SIZE` (20) items per `batch_lock_funds` / `batch_release_funds`. |
 | Deadlines | `u64::MAX` is stored as-is (no-expiry style); past deadlines are allowed at lock time. |
@@ -205,3 +206,31 @@ This repository uses the recommended structure for a Soroban project:
 - If you initialized this project with any other example contracts via `--with-example`, those contracts will be in the `contracts` directory as well.
 - Contracts should have their own `Cargo.toml` files that rely on the top-level `Cargo.toml` workspace for their dependencies.
 - Frontend libraries can be added to the top-level directory as well. If you initialized this project with a frontend template via `--frontend-template` you will have those files already included.
+
+---
+
+## Gas budget caps and profiler suites
+
+Two gas test suites live in `contracts/escrow/src`:
+
+- **`test_gas_budget.rs`** is declared and runs in the default test suite. It covers the `gas_budget` module: `set_gas_budget`, `get_gas_budget`, `get_gas_budget_advisory_status`, `Error::GasBudgetExceeded` enforcement (`enforce = true`), advisory cap-exceeded events (`enforce = false`), and the 80% warning event (`GasBudgetCapApproached`). Run it with:
+
+  ```bash
+  cd contracts/bounty_escrow
+  cargo test -p bounty-escrow test_gas_budget
+  ```
+
+- **`test_gas.rs`** is the opt-in hot-path profiler (issue #600). Every profiler test is marked `#[ignore]`, so the default test run does not execute it and `benchmark-gate.yml` is unaffected. Run the profiler on demand with output visible:
+
+  ```bash
+  cd contracts/bounty_escrow
+  cargo test -p bounty-escrow gas_profile -- --ignored --nocapture --test-threads=1
+  ```
+
+  To run the consolidated Markdown report table only:
+
+  ```bash
+  cargo test -p bounty-escrow gas_profile_scaling_summary -- --ignored --nocapture
+  ```
+
+  The profiler prints CPU and memory table rows. It asserts only that measured cost is positive (no exact CPU or memory counts), so small host changes do not break it.

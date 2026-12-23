@@ -554,7 +554,8 @@ fn test_propose_upgrade_not_blocked_when_paused() {
 }
 
 #[test]
-fn test_approve_upgrade_not_blocked_when_paused() {
+#[should_panic(expected = "Contract is paused")]
+fn test_approve_upgrade_blocked_when_paused() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, [s1, s2, _]) = setup_multisig(&env);
@@ -633,29 +634,25 @@ fn test_migrate_happy_path() {
 }
 
 #[test]
-// TODO(ci): re-enable — migrate panics "No migration path available" for the version pair the test uses
-#[ignore]
 fn test_migrate_updates_version() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _) = setup_admin(&env);
     let hash = migration_hash(&env, 0x05);
-    client.commit_migration(&5u32, &hash, &0u64);
-    client.migrate(&5u32, &hash);
-    assert_eq!(client.get_version(), 5);
+    client.commit_migration(&3u32, &hash, &0u64);
+    client.migrate(&3u32, &hash);
+    assert_eq!(client.get_version(), 3);
 }
 
 #[test]
-// TODO(ci): re-enable — migrate panics "No migration path available" for the version pair the test uses
-#[ignore]
 fn test_migrate_records_from_version() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _) = setup_admin(&env);
     let initial_version = client.get_version();
     let hash = migration_hash(&env, 0x04);
-    client.commit_migration(&4u32, &hash, &0u64);
-    client.migrate(&4u32, &hash);
+    client.commit_migration(&3u32, &hash, &0u64);
+    client.migrate(&3u32, &hash);
     let state = client.get_migration_state().unwrap();
     assert_eq!(state.from_version, initial_version);
 }
@@ -916,8 +913,6 @@ fn test_full_flow_propose_approve_wait_execute_attempt() {
 }
 
 #[test]
-// TODO(ci): re-enable — approve_upgrade is not blocked while the contract is paused
-#[ignore]
 fn test_full_flow_propose_pause_cancel_unpause_repropose() {
     let env = Env::default();
     env.mock_all_auths();
@@ -944,8 +939,6 @@ fn test_full_flow_propose_pause_cancel_unpause_repropose() {
 }
 
 #[test]
-// TODO(ci): re-enable — migrate panics "No migration path available" for the version pair the test uses
-#[ignore]
 fn test_full_migration_flow_with_commit_reveal() {
     let env = Env::default();
     env.mock_all_auths();
@@ -954,17 +947,17 @@ fn test_full_migration_flow_with_commit_reveal() {
     let hash = migration_hash(&env, 0x07);
 
     // 1. Commit
-    client.commit_migration(&7u32, &hash, &0u64);
+    client.commit_migration(&3u32, &hash, &0u64);
 
     // 2. Migrate
-    client.migrate(&7u32, &hash);
+    client.migrate(&3u32, &hash);
 
     // 3. Verify state
     let state = client.get_migration_state().unwrap();
-    assert_eq!(state.to_version, 7);
-    assert_eq!(client.get_version(), 7);
+    assert_eq!(state.to_version, 3);
+    assert_eq!(client.get_version(), 3);
 
     // 4. Idempotent second call
-    client.migrate(&7u32, &hash);
-    assert_eq!(client.get_version(), 7);
+    client.migrate(&3u32, &hash);
+    assert_eq!(client.get_version(), 3);
 }

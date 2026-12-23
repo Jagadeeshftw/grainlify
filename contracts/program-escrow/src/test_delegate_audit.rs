@@ -1,7 +1,15 @@
 #![cfg(test)]
 
-use crate::{ProgramEscrowContract, ProgramEscrowContractClient, DELEGATE_PERMISSION_RELEASE, DELEGATE_PERMISSION_REFUND, ROTATION_TIMELOCK_DELAY};
-use soroban_sdk::{Address, Env, String};
+extern crate std;
+
+use crate::{
+    ProgramEscrowContract, ProgramEscrowContractClient, DELEGATE_PERMISSION_REFUND,
+    DELEGATE_PERMISSION_RELEASE, ROTATION_TIMELOCK_DELAY,
+};
+use soroban_sdk::{
+    testutils::{Address as _, Ledger},
+    Address, Env, String,
+};
 
 #[test]
 fn test_query_program_delegates_returns_expected() {
@@ -22,13 +30,17 @@ fn test_query_program_delegates_returns_expected() {
     client.init_program(&prog1, &payout_key, &token, &payout_key, &None, &None);
     client.init_program(&prog2, &payout_key, &token, &payout_key, &None, &None);
 
+    // Delegates can only be set on Active programs.
+    client.publish_program(&prog1, &payout_key);
+    client.publish_program(&prog2, &payout_key);
+
     let delegate1 = Address::generate(&env);
     let delegate2 = Address::generate(&env);
 
     client.set_program_delegate(&prog1, &payout_key, &delegate1, &DELEGATE_PERMISSION_RELEASE);
     client.set_program_delegate(&prog2, &payout_key, &delegate2, &DELEGATE_PERMISSION_REFUND);
 
-    let delegates = ProgramEscrowContract::query_program_delegates(env.clone(), Some(0u32), Some(10u32));
+    let delegates = client.query_program_delegates(&Some(0u32), &Some(10u32));
 
     assert_eq!(delegates.len(), 2);
 
@@ -65,27 +77,28 @@ fn test_delegate_reassignment_during_in_flight_rotation() {
     let token = Address::generate(&env);
     let program_id = String::from_str(&env, "prog-rotation");
 
-    // Init program
+    // Init and publish program.
     client.init_program(&program_id, &original_controller, &token, &original_controller, &None, &None);
+    client.publish_program(&program_id, &original_controller);
 
     env.ledger().with_mut(|li| li.timestamp = 1_000_000);
 
-    // Propose new controller
+    // Propose new controller.
     client.propose_controller(&program_id, &original_controller, &proposed_controller);
 
-    // Set delegate while rotation is in-flight
+    // Set delegate while rotation is in-flight.
     client.set_program_delegate(&program_id, &original_controller, &delegate, &DELEGATE_PERMISSION_RELEASE);
 
-    // Assert delegate is set properly
-    let info = client.get_program_data_by_id(&program_id);
+    // Assert delegate is set properly.
+    let info = client.get_program_info_v2(&program_id);
     assert_eq!(info.delegate.unwrap(), delegate);
     assert_eq!(info.delegate_permissions, DELEGATE_PERMISSION_RELEASE);
 
-    // Accept rotation should still succeed (rotation was not invalidated)
+    // Accept rotation should still succeed (rotation was not invalidated).
     env.ledger().with_mut(|li| li.timestamp = 1_000_000 + ROTATION_TIMELOCK_DELAY);
     client.accept_controller(&program_id);
 
-    let info_after = client.get_program_data_by_id(&program_id);
+    let info_after = client.get_program_info_v2(&program_id);
     assert_eq!(info_after.authorized_payout_key, proposed_controller);
 }
 
@@ -107,20 +120,21 @@ fn test_delegate_carries_over_after_rotation_accepted() {
     let program_id = String::from_str(&env, "prog-carryover");
 
     client.init_program(&program_id, &original_controller, &token, &original_controller, &None, &None);
+    client.publish_program(&program_id, &original_controller);
 
-    // Set delegate first
+    // Set delegate first.
     client.set_program_delegate(&program_id, &original_controller, &delegate, &DELEGATE_PERMISSION_RELEASE);
 
     env.ledger().with_mut(|li| li.timestamp = 2_000_000);
 
-    // Propose and accept rotation
+    // Propose and accept rotation.
     client.propose_controller(&program_id, &original_controller, &proposed_controller);
-    
+
     env.ledger().with_mut(|li| li.timestamp = 2_000_000 + ROTATION_TIMELOCK_DELAY);
     client.accept_controller(&program_id);
 
-    // Assert that the delegate carried over to the new controller
-    let info = client.get_program_data_by_id(&program_id);
+    // Assert that the delegate carried over to the new controller.
+    let info = client.get_program_info_v2(&program_id);
     assert_eq!(info.authorized_payout_key, proposed_controller);
     assert_eq!(info.delegate.unwrap(), delegate);
     assert_eq!(info.delegate_permissions, DELEGATE_PERMISSION_RELEASE);

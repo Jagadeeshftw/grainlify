@@ -1,8 +1,12 @@
-import { Address, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { Keypair, xdr } from "@stellar/stellar-sdk";
 import { BaseClientConfig, BaseContractClient } from "./base-client";
+import { ContractSpec, BOUNTY_ESCROW_SPEC } from "./contract-spec";
 import { ValidationError } from "./errors";
 
-export interface BountyEscrowConfig extends BaseClientConfig {}
+export interface BountyEscrowConfig extends BaseClientConfig {
+  /** Optional custom contract spec. Defaults to `BOUNTY_ESCROW_SPEC`. */
+  spec?: ContractSpec;
+}
 
 export type EscrowStatus =
   | "Draft"
@@ -69,13 +73,6 @@ export interface SetPausedOptions {
   reason?: string;
 }
 
-const READ_ONLY_METHODS = new Set([
-  "get_escrow_info",
-  "get_balance",
-  "get_refund_eligibility",
-  "get_pause_flags",
-]);
-
 const ESCROW_STATUSES: ReadonlyArray<EscrowStatus> = [
   "Draft",
   "Locked",
@@ -93,8 +90,11 @@ const ESCROW_STATUSES: ReadonlyArray<EscrowStatus> = [
  * read methods simulate without submitting.
  */
 export class BountyEscrowClient extends BaseContractClient {
+  private spec: ContractSpec;
+
   constructor(config: BountyEscrowConfig) {
     super(config);
+    this.spec = config.spec ?? BOUNTY_ESCROW_SPEC;
   }
 
   protected get contractErrorScope(): string {
@@ -102,7 +102,12 @@ export class BountyEscrowClient extends BaseContractClient {
   }
 
   protected isReadOnlyMethod(method: string): boolean {
-    return READ_ONLY_METHODS.has(method);
+    return this.spec.isReadOnly(method);
+  }
+
+  /** Returns the `ContractSpec` used for argument encoding and read-only detection. */
+  getSpec(): ContractSpec {
+    return this.spec;
   }
 
   /** Initialize the bounty escrow with an admin and token address. */
@@ -362,78 +367,16 @@ export class BountyEscrowClient extends BaseContractClient {
     args: any[],
     _signer: Keypair,
   ): xdr.ScVal[] {
-    const address = (value: string) => Address.fromString(value).toScVal();
-    const i128 = (value: bigint) => nativeToScVal(value, { type: "i128" });
-    const u64 = (value: bigint) => nativeToScVal(value, { type: "u64" });
-    const string = (value: string) => nativeToScVal(value, { type: "string" });
-    const option = <T>(
-      value: T | undefined,
-      encode: (inner: T) => xdr.ScVal,
-    ): xdr.ScVal =>
-      value === undefined || value === null
-        ? xdr.ScVal.scvVoid()
-        : encode(value);
-    const refundMode = (value: RefundMode): xdr.ScVal =>
-      xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(value)]);
-
-    const lockFundsItem = (item: LockFundsItem): xdr.ScVal =>
-      xdr.ScVal.scvMap([
-        // Keys must be sorted lexicographically for Soroban struct encoding.
-        new xdr.ScMapEntry({
-          key: xdr.ScVal.scvSymbol("amount"),
-          val: i128(item.amount),
-        }),
-        new xdr.ScMapEntry({
-          key: xdr.ScVal.scvSymbol("bounty_id"),
-          val: u64(item.bounty_id),
-        }),
-        new xdr.ScMapEntry({
-          key: xdr.ScVal.scvSymbol("deadline"),
-          val: u64(item.deadline),
-        }),
-        new xdr.ScMapEntry({
-          key: xdr.ScVal.scvSymbol("depositor"),
-          val: address(item.depositor),
-        }),
-      ]);
-
-    switch (method) {
-      case "init":
-        return [address(args[0]), address(args[1])];
-      case "lock_funds":
-        return [address(args[0]), u64(args[1]), i128(args[2]), u64(args[3])];
-      case "batch_lock_funds":
-        return [xdr.ScVal.scvVec(args[0].map(lockFundsItem))];
-      case "release_funds":
-        return [u64(args[0]), address(args[1])];
-      case "partial_release":
-        return [u64(args[0]), address(args[1]), i128(args[2])];
-      case "refund":
-        return [u64(args[0])];
-      case "approve_refund":
-        return [
-          u64(args[0]),
-          i128(args[1]),
-          address(args[2]),
-          refundMode(args[3]),
-        ];
-      case "get_escrow_info":
-        return [u64(args[0])];
-      case "get_balance":
-      case "get_pause_flags":
-        return [];
-      case "get_refund_eligibility":
-        return [u64(args[0])];
-      case "set_paused":
-        return [
-          option(args[0], (value: boolean) => xdr.ScVal.scvBool(value)),
-          option(args[1], (value: boolean) => xdr.ScVal.scvBool(value)),
-          option(args[2], (value: boolean) => xdr.ScVal.scvBool(value)),
-          option(args[3], string),
-        ];
-      default:
-        throw new Error(`No Soroban argument encoder is defined for ${method}`);
+    if (!this.spec.hasMethod(method)) {
+      throw new Error(`No Soroban argument encoder is defined for ${method}`);
     }
+    const namedArgs: Record<string, unknown> = {};
+    this.spec.getMethod(method).parameters.forEach((param, idx) => {
+      if (idx < args.length) {
+        namedArgs[param.name] = args[idx];
+      }
+    });
+    return this.spec.encodeArgs(method, namedArgs);
   }
 
   private parseEscrow(result: any): Escrow {

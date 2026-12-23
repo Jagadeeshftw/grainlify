@@ -106,6 +106,37 @@ Source: `contracts/grainlify-core/src/governance.rs`
 | 13 | `GOV_EXECUTION_DELAY_NOT_MET` | ExecutionDelayNotMet | Execution delay period has not elapsed yet |
 | 14 | `GOV_PROPOSAL_EXPIRED` | ProposalExpired | Proposal has expired |
 
+### Grainlify Core Contract
+
+Source: `contracts/grainlify-core/src/lib.rs`
+
+Pass `"grainlify_core"` to `parseContractErrorByCode()` because these numeric
+codes overlap with other contracts' error ranges.
+
+| Code | SDK Code | Rust Variant | Message |
+|---:|---|---|---|
+| 1 | `CORE_ALREADY_INITIALIZED` | AlreadyInitialized | Grainlify Core is already initialized |
+| 2 | `CORE_NOT_INITIALIZED` | NotInitialized | Grainlify Core is not initialized |
+| 3 | `CORE_NOT_ADMIN` | NotAdmin | Caller is not the Grainlify Core admin |
+| 101 | `CORE_THRESHOLD_NOT_MET` | ThresholdNotMet | Grainlify Core threshold not met |
+| 102 | `CORE_PROPOSAL_NOT_FOUND` | ProposalNotFound | Grainlify Core proposal not found |
+| 103 | `CORE_MIGRATION_COMMITMENT_NOT_FOUND` | MigrationCommitmentNotFound | Migration commitment not found |
+| 104 | `CORE_MIGRATION_HASH_MISMATCH` | MigrationHashMismatch | Migration hash does not match the commitment |
+| 105 | `CORE_TIMELOCK_DELAY_TOO_HIGH` | TimelockDelayTooHigh | Timelock delay exceeds the permitted maximum |
+| 106 | `CORE_SNAPSHOT_RESTORE_ADMIN_PENDING` | SnapshotRestoreAdminPending | Admin confirmation is pending for snapshot restore |
+| 107 | `CORE_SNAPSHOT_PRUNED` | SnapshotPruned | Snapshot was pruned and is no longer available |
+| 108 | `CORE_INVALID_PAGINATION` | InvalidPagination | Pagination parameters are invalid |
+| 109 | `CORE_CONFIG_CHANGE_NOT_FOUND` | ConfigChangeNotFound | Config-change proposal not found |
+| 110 | `CORE_CONFIG_CHANGE_ALREADY_EXECUTED` | ConfigChangeAlreadyExecuted | Config-change proposal already executed |
+| 111 | `CORE_CONFIG_CHANGE_CANCELLED` | ConfigChangeCancelled | Config-change proposal is cancelled |
+| 112 | `CORE_CONFIG_DELAY_OUT_OF_RANGE` | ConfigDelayOutOfRange | Config-change delay is outside the permitted range |
+| 113 | `CORE_CONFIG_SNAPSHOT_NOT_FOUND` | ConfigSnapshotNotFound | Configuration snapshot not found |
+| 114 | `CORE_CONFIG_CHANGE_DELAY_NOT_MET` | ConfigChangeDelayNotMet | Config-change timelock has not elapsed |
+| 115 | `CORE_RESTORE_NOT_PENDING` | RestoreNotPending | No admin restore is pending |
+| 116 | `CORE_RESTORE_SNAPSHOT_MISMATCH` | RestoreSnapshotMismatch | Snapshot ID does not match the pending admin restore |
+| 117 | `CORE_RESTORE_EXPIRED` | RestoreExpired | Pending admin restore has expired |
+| 118 | `CORE_REGISTRY_FULL` | RegistryFull | Deployed-contract registry is full |
+
 ### Circuit-Breaker (Error-Recovery)
 
 Source: `contracts/program-escrow/src/error_recovery.rs`
@@ -134,13 +165,21 @@ const error = parseContractErrorByCode(4, 'bounty_escrow');
 
 ### By error message string (fallback)
 
-Use `parseContractError()` when you only have a panic/error message:
+Use `parseContractError()` when you only have a panic/error message. For
+numeric host errors, provide the contract name when known so overlapping
+numeric ranges are resolved correctly:
 
 ```typescript
 import { parseContractError } from '@grainlify/contracts-sdk';
 
 const error = parseContractError(new Error('BountyNotFound'));
 // → ContractError { code: 'BOUNTY_NOT_FOUND', message: 'Bounty not found' }
+
+const coreError = parseContractError(
+  new Error('Error(Contract, #109)'),
+  'grainlify_core',
+);
+// → ContractError { code: 'CORE_CONFIG_CHANGE_NOT_FOUND', ... }
 ```
 
 ### In Go backend

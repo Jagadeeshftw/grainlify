@@ -1,333 +1,234 @@
 #![cfg(test)]
 
-//! # Scheduled Releases Trigger Tests
+//! # Scheduled Releases Trigger Tests — Program Escrow
 //!
-//! Tests for issue #22: Program Escrow scheduled releases trigger with deterministic
-//! behavior, explicit errors, and upgrade-safe storage.
-//!
-//! ## Test Coverage
-//! - Deterministic trigger execution (processing in schedule_id order)
-//! - Release trigger schema version tracking
-//! - Backward compatibility with legacy deployments
-//! - Error codes for trigger failures
-//! - Replay safety (identical results across invocations)
+//! Covers `trigger_program_releases` and its epoch-snapshot variant:
+//! - deterministic ascending `schedule_id` ordering
+//! - due vs. not-yet-due schedules
+//! - insufficient-balance skip semantics
+//! - epoch snapshot freezing and unknown-epoch errors
+//! - fallback to live schedules when `epoch_id` is `None`
+//! - release trigger schema version
 
-#[cfg(test)]
-mod tests {
-    use soroban_sdk::{
-        testutils::{Address as _, Ledger},
-        vec, Address, Env, String,
-    };
+use crate::test_support::setup_program;
+use super::*;
+use soroban_sdk::{
+    testutils::{Address as _, Events, Ledger},
+    vec, Address, Env, Error, String, Symbol, TryFromVal,
+};
 
-    /// Test: Basic trigger execution with due schedules
-    ///
-    /// Verifies that trigger_program_releases correctly identifies and processes
-    /// schedules where now >= release_timestamp.
-    #[test]
-    fn test_trigger_basic_due_schedules() {
-        // This test validates that:
-        // 1. Schedules with past release_timestamp are processed
-        // 2. Released flag is set to true after processing
-        // 3. released_at and released_by fields are populated
-        // 4. ScheduleReleasedEvent is emitted for each schedule
-        // 5. ScheduleTriggerSummaryEvent includes released_count and skipped_count
-        
-        // Setup:
-        // - Initialize program
-        // - Lock funds
-        // - Create multiple release schedules with past timestamps
-        // - Invoke trigger_program_releases()
-        
-        // Expected:
-        // - All due schedules are released
-        // - released_count > 0
-        // - Events emitted in deterministic order
-    }
+fn has_event_topic(env: &Env, topic: &str) -> bool {
+    let expected = Symbol::new(env, topic);
+    env.events().all().iter().any(|(_, topics, _)| {
+        let t: soroban_sdk::Vec<soroban_sdk::Val> = topics;
+        if t.is_empty() {
+            return false;
+        }
+        Symbol::try_from_val(env, &t.get(0).unwrap())
+            .map(|s| s == expected)
+            .unwrap_or(false)
+    })
+}
 
-    /// Test: Deterministic ordering by schedule_id
-    ///
-    /// Verifies that trigger processes schedules in ascending schedule_id order
-    /// for replay-identical execution across contract instances.
-    #[test]
-    fn test_trigger_deterministic_schedule_ordering() {
-        // This test validates that:
-        // 1. Multiple due schedules are processed in schedule_id order
-        // 2. Event ordering is deterministic regardless of internal storage order
-        // 3. State transitions are replay-identical across invocations
-        // 4. Higher schedule_ids are processed after lower ones
-        
-        // Setup:
-        // - Create schedules with IDs: 5, 2, 9, 1, 3 (out of order in storage)
-        // - All have past release_timestamp
-        // - Invoke trigger_program_releases()
-        
-        // Expected:
-        // - Processing order: 1, 2, 3, 5, 9
-        // - Events emitted in ascending schedule_id order
-        // - released_count = 5
-    }
+#[test]
+fn test_trigger_releases_due_schedules() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_000);
+    let (client, _admin, token, _token_sac) = setup_program(&env, 1_000);
 
-    /// Test: Release trigger schema version tracking
-    ///
-    /// Verifies that schema version is properly initialized and retrievable.
-    #[test]
-    fn test_release_trigger_schema_version_tracking() {
-        // This test validates that:
-        // 1. ReleaseTriggerSchemaVersion is initialized to RELEASE_TRIGGER_SCHEMA_VERSION_V1 (1)
-        // 2. get_release_trigger_schema_version() returns correct value
-        // 3. Schema version persists across contract calls
-        // 4. Legacy contracts return 0 for schema version
-        
-        // Setup:
-        // - Initialize contract
-        // - Query schema version
-        
-        // Expected:
-        // - get_release_trigger_schema_version() returns 1
-    }
+    let r1 = Address::generate(&env);
+    let r2 = Address::generate(&env);
+    let s1 = client.create_program_release_schedule(&r1, &300, &900);
+    let s2 = client.create_program_release_schedule(&r2, &200, &1_000);
+    assert_eq!(s1.schedule_id, 1);
+    assert_eq!(s2.schedule_id, 2);
 
-    /// Test: Backward compatibility with legacy deployments
-    ///
-    /// Verifies that contracts without ReleaseTriggerSchemaVersion gracefully
-    /// default to 0 and continue operating.
-    #[test]
-    fn test_backward_compatibility_legacy_contracts() {
-        // This test validates that:
-        // 1. Missing ReleaseTriggerSchemaVersion defaults to 0
-        // 2. Trigger still functions on legacy contracts
-        // 3. Legacy contracts process due schedules correctly
-        // 4. No panics or unrecoverable errors occur
-        
-        // Setup:
-        // - Simulate legacy contract (no schema version in storage)
-        // - Create and execute trigger
-        
-        // Expected:
-        // - Schema version query returns 0
-        // - Trigger executes successfully
-        // - Schedules are released normally
-    }
+    let released = client.trigger_program_releases(&None);
+    assert_eq!(released, 2);
 
-    /// Test: Insufficient balance skips schedule (no panic)
-    ///
-    /// Verifies that trigger gracefully skips schedules with insufficient balance
-    /// and continues processing remaining schedules.
-    #[test]
-    fn test_trigger_insufficient_balance_skip() {
-        // This test validates that:
-        // 1. Schedules with amount > remaining_balance are skipped
-        // 2. No panic occurs (graceful degradation)
-        // 3. skipped_count is incremented
-        // 4. Other schedules continue to be processed
-        
-        // Setup:
-        // - Lock funds (e.g., 1000 tokens)
-        // - Create 3 schedules: [500, 600, 400] amounts
-        // - Only first release [500], remaining balance = 500
-        // - Create more schedules that exceed balance
-        // - Invoke trigger with insufficient balance for some
-        
-        // Expected:
-        // - First schedule released (500 transferred)
-        // - Second skipped (amount 600 > balance 500)
-        // - Third released (amount 400 <= balance 500)
-        // - skipped_count = 1, released_count = 2
+    let schedules = client.get_release_schedules();
+    assert_eq!(schedules.len(), 2);
+    for s in schedules.iter() {
+        assert!(s.released);
+        assert_eq!(s.released_at, Some(1_000));
+        assert_eq!(s.released_by, Some(client.address.clone()));
     }
+    assert_eq!(token.balance(&r1), 300);
+    assert_eq!(token.balance(&r2), 200);
+    assert!(has_event_topic(&env, "SchTrig"));
+    assert!(has_event_topic(&env, "SchRel"));
+}
 
-    /// Test: No schedules due returns clean state
-    ///
-    /// Verifies that trigger handles case where no schedules meet
-    /// release_timestamp threshold.
-    #[test]
-    fn test_trigger_no_schedules_due() {
-        // This test validates that:
-        // 1. Trigger returns 0 when no schedules are due
-        // 2. No panic or error occurs (normal operation)
-        // 3. Event is still emitted with released_count=0
-        // 4. released_by field remains unchanged for unreleased schedules
-        
-        // Setup:
-        // - Initialize program with schedules
-        // - All schedules have future release_timestamp
-        // - Invoke trigger_program_releases()
-        
-        // Expected:
-        // - released_count = 0
-        // - Event emitted with released_count=0, skipped_count=0
-    }
+#[test]
+fn test_trigger_releases_deterministic_ascending_order() {
+    let env = Env::default();
+    env.ledger().set_timestamp(10_000);
+    let (client, _admin, token, _token_sac) = setup_program(&env, 1_000);
 
-    /// Test: Determinism violation detection
-    ///
-    /// Verifies that contract detects and reports ordering violations.
-    #[test]
-    fn test_trigger_determinism_violation_detection() {
-        // This test validates that:
-        // 1. State corruption is detected (if any occurs)
-        // 2. DeterminismViolation error (907) is returned
-        // 3. No partial state corruption is visible to clients
-        // 4. Recovery path is provided
-        
-        // Setup:
-        // - Create schedules
-        // - Manually corrupt state order (if possible in test)
-        // - Invoke trigger
-        
-        // Expected:
-        // - Error 907 or graceful recovery
-    }
+    let a = Address::generate(&env);
+    let b = Address::generate(&env);
+    let c = Address::generate(&env);
+    // Create out of timestamp order; ids are 1, 2, 3.
+    client.create_program_release_schedule(&a, &100, &9_000);
+    client.create_program_release_schedule(&b, &200, &8_000);
+    client.create_program_release_schedule(&c, &300, &7_000);
 
-    /// Test: Circuit breaker integration with trigger
-    ///
-    /// Verifies that circuit breaker checks execute before transfer attempts.
-    #[test]
-    fn test_trigger_circuit_breaker_integration() {
-        // This test validates that:
-        // 1. Circuit breaker status is checked before processing schedules
-        // 2. CircuitBreakerOpen error (800) blocks trigger execution
-        // 3. Error precedence: circuit breaker before balance check
-        // 4. Scheduled releases remain untouched when circuit is open
-        
-        // Setup:
-        // - Initialize program with due schedules
-        // - Open circuit breaker
-        // - Invoke trigger_program_releases()
-        
-        // Expected:
-        // - Error: CircuitBreakerOpen (800)
-        // - No schedules released
-        // - Trigger summary not emitted
-    }
+    let released = client.trigger_program_releases(&None);
+    assert_eq!(released, 3);
 
-    /// Test: Reentrancy protection in trigger
-    ///
-    /// Verifies that reentrancy guard prevents concurrent trigger execution.
-    #[test]
-    fn test_trigger_reentrancy_protection() {
-        // This test validates that:
-        // 1. Reentrancy guard is set before processing
-        // 2. Nested trigger calls are detected
-        // 3. Clear guard is called after completion
-        // 4. Guard survives error paths
-        
-        // Setup:
-        // - Create program with schedules
-        // - Attempt nested trigger calls (via callback)
-        
-        // Expected:
-        // - Inner call fails with reentrancy check
-        // - Outer call completes successfully
-        // - Guard properly cleared
-    }
+    let schedules = client.get_release_schedules();
+    assert_eq!(schedules.get(0).unwrap().schedule_id, 1);
+    assert_eq!(schedules.get(1).unwrap().schedule_id, 2);
+    assert_eq!(schedules.get(2).unwrap().schedule_id, 3);
+    assert_eq!(token.balance(&a), 100);
+    assert_eq!(token.balance(&b), 200);
+    assert_eq!(token.balance(&c), 300);
+}
 
-    /// Test: Event emission order and completeness
-    ///
-    /// Verifies that events are emitted in deterministic order with complete data.
-    #[test]
-    fn test_trigger_event_emission_order() {
-        // This test validates that:
-        // 1. ScheduleReleasedEvent emitted for each released schedule
-        // 2. ScheduleTriggerSummaryEvent emitted at end
-        // 3. Event ordering matches schedule_id ordering
-        // 4. All event fields are populated correctly
-        //    - version: EVENT_VERSION_V2
-        //    - program_id
-        //    - schedule_id (for individual events)
-        //    - released_count, skipped_count (for summary)
-        //    - timestamp
-        
-        // Setup:
-        // - Create multiple schedules
-        // - Execute trigger
-        // - Capture emitted events
-        
-        // Expected:
-        // - N ScheduleReleasedEvent + 1 ScheduleTriggerSummaryEvent
-        // - All events with correct version and timestamp
-    }
+#[test]
+fn test_trigger_releases_none_due_returns_zero() {
+    let env = Env::default();
+    env.ledger().set_timestamp(100);
+    let (client, _admin, token, _token_sac) = setup_program(&env, 1_000);
 
-    /// Test: Payout history and release history tracking
-    ///
-    /// Verifies that payout_history and RELEASE_HISTORY are updated correctly.
-    #[test]
-    fn test_trigger_history_tracking() {
-        // This test validates that:
-        // 1. PayoutRecord added to payout_history for each release
-        // 2. ProgramReleaseHistory added to RELEASE_HISTORY
-        // 3. release_type set to ReleaseType::Automatic for trigger
-        // 4. released_by set to contract address
-        // 5. History queries return updated values
-        
-        // Setup:
-        // - Create program with schedules
-        // - Execute trigger
-        // - Query history
-        
-        // Expected:
-        // - payout_history.len() > 0
-        // - RELEASE_HISTORY.len() > 0
-        // - release_type = ReleaseType::Automatic
-    }
+    let r = Address::generate(&env);
+    client.create_program_release_schedule(&r, &400, &500);
 
-    /// Test: Multiple program support
-    ///
-    /// Verifies that trigger correctly handles multiple programs with schedules.
-    #[test]
-    fn test_trigger_multiple_programs() {
-        // This test validates that:
-        // 1. Trigger processes schedules for specified program only
-        // 2. Other programs' schedules remain unaffected
-        // 3. Cross-program balance checks are isolated
-        // 4. Error in one program doesn't affect others
-        
-        // Setup:
-        // - Create 2 programs
-        // - Lock funds in both
-        // - Create schedules for both with past timestamps
-        // - Trigger first program
-        
-        // Expected:
-        // - Only first program's schedules released
-        // - Second program's schedules remain pending
-    }
-    /// Test: Epoch snapshot frozen recipient execution
-    ///
-    /// Verifies that trigger executes against frozen snapshot data rather than
-    /// live modified registry data.
-    #[test]
-    fn test_epoch_snapshot_trigger_frozen_recipient() {
-        // This test validates that:
-        // 1. Snapshot captures the state of schedules at creation time
-        // 2. Modifying schedule recipient/amount after snapshot doesn't affect trigger
-        // 3. Executing trigger with epoch_id uses the frozen values
-        // 4. Live registry schedule is still marked as released
-        
-        // Setup:
-        // - Initialize program, create schedules
-        // - Call create_epoch_snapshot() to get epoch_id
-        // - Modify one of the schedules (change recipient or amount)
-        // - Call trigger_program_releases with epoch_id
-        
-        // Expected:
-        // - Payout executes with frozen recipient and amount
-        // - Schedule is marked released
-    }
+    let released = client.trigger_program_releases(&None);
+    assert_eq!(released, 0);
+    assert!(!client.get_release_schedules().get(0).unwrap().released);
+    assert_eq!(token.balance(&r), 0);
+    assert!(has_event_topic(&env, "SchTrig"));
+}
 
-    /// Test: Trigger fallback behavior without epoch_id
-    ///
-    /// Verifies that trigger falls back to live registry when epoch_id is None.
-    #[test]
-    fn test_epoch_snapshot_trigger_fallback() {
-        // This test validates that:
-        // 1. Calling trigger without epoch_id evaluates live registry
-        // 2. Any modifications made before trigger are respected
-        
-        // Setup:
-        // - Initialize program, create schedules
-        // - Modify a schedule
-        // - Call trigger_program_releases with None
-        
-        // Expected:
-        // - Payout executes with modified recipient and amount
-        // - Schedule is marked released
-    }
+#[test]
+fn test_trigger_releases_skips_insufficient_balance() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_000);
+    let (client, _admin, token, _token_sac) = setup_program(&env, 1_000);
+
+    let r1 = Address::generate(&env);
+    let r2 = Address::generate(&env);
+    let r3 = Address::generate(&env);
+    client.create_program_release_schedule(&r1, &500, &500);
+    client.create_program_release_schedule(&r2, &600, &500);
+    client.create_program_release_schedule(&r3, &400, &500);
+
+    let released = client.trigger_program_releases(&None);
+    assert_eq!(released, 2);
+
+    let schedules = client.get_release_schedules();
+    assert!(schedules.get(0).unwrap().released); // 500 paid
+    assert!(!schedules.get(1).unwrap().released); // 600 skipped
+    assert!(schedules.get(2).unwrap().released); // 400 paid
+
+    assert_eq!(token.balance(&r1), 500);
+    assert_eq!(token.balance(&r2), 0);
+    assert_eq!(token.balance(&r3), 400);
+    assert_eq!(client.get_program_info().remaining_balance, 100);
+}
+
+#[test]
+fn test_trigger_releases_epoch_snapshot() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_000);
+    let (client, _admin, token, _token_sac) = setup_program(&env, 1_000);
+
+    let r = Address::generate(&env);
+    client.create_program_release_schedule(&r, &250, &500);
+
+    let epoch_id = client.create_epoch_snapshot();
+    assert_eq!(epoch_id, 1);
+
+    let released = client.trigger_program_releases(&Some(epoch_id));
+    assert_eq!(released, 1);
+    assert_eq!(token.balance(&r), 250);
+
+    // Re-running against the same snapshot releases nothing: live schedule is done.
+    assert_eq!(client.trigger_program_releases(&Some(epoch_id)), 0);
+}
+
+#[test]
+fn test_trigger_releases_unknown_epoch_fails() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_000);
+    let (client, _admin, _token, _token_sac) = setup_program(&env, 1_000);
+
+    let r = Address::generate(&env);
+    client.create_program_release_schedule(&r, &250, &500);
+
+    let res = client.try_trigger_program_releases(&Some(999));
+    assert!(
+        matches!(res, Err(Ok(e)) if e == Error::from_contract_error(ContractError::EntryNotFound as u32)),
+        "expected EntryNotFound, got: {res:?}"
+    );
+}
+
+#[test]
+fn test_trigger_releases_falls_back_to_live_schedules() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_000);
+    let (client, _admin, token, _token_sac) = setup_program(&env, 1_000);
+
+    let r = Address::generate(&env);
+    client.create_program_release_schedule(&r, &350, &500);
+
+    let released = client.trigger_program_releases(&None);
+    assert_eq!(released, 1);
+    assert_eq!(token.balance(&r), 350);
+    assert_eq!(client.get_program_info().remaining_balance, 650);
+}
+
+#[test]
+fn test_trigger_releases_schema_version() {
+    let env = Env::default();
+    let (client, _admin, _token, _token_sac) = setup_program(&env, 100);
+
+    assert_eq!(client.get_trigger_schema_version(), 1);
+}
+
+#[test]
+fn test_trigger_releases_rejects_invalid_amount() {
+    let env = Env::default();
+    let (client, _admin, _token, _token_sac) = setup_program(&env, 100);
+    let r = Address::generate(&env);
+
+    let res = client.try_create_program_release_schedule(&r, &0, &500);
+    assert!(
+        matches!(res, Err(Ok(e)) if e == Error::from_contract_error(ContractError::InvalidAmount as u32)),
+        "expected InvalidAmount, got: {res:?}"
+    );
+}
+
+#[test]
+fn test_trigger_releases_summary_event_fields() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_000);
+    let (client, _admin, _token, _token_sac) = setup_program(&env, 1_000);
+
+    let r1 = Address::generate(&env);
+    let r2 = Address::generate(&env);
+    client.create_program_release_schedule(&r1, &100, &500);
+    client.create_program_release_schedule(&r2, &100, &5_000); // not due
+
+    client.trigger_program_releases(&None);
+
+    let found = env.events().all().iter().any(|(_, topics, data)| {
+        let t: soroban_sdk::Vec<soroban_sdk::Val> = topics;
+        if t.is_empty() {
+            return false;
+        }
+        let is_summary = Symbol::try_from_val(&env, &t.get(0).unwrap())
+            .map(|s| s == Symbol::new(&env, "SchTrig"))
+            .unwrap_or(false);
+        if !is_summary {
+            return false;
+        }
+        let ev = ScheduleTriggerSummaryEvent::try_from_val(&env, &data).unwrap();
+        ev.version == EVENT_VERSION_V2
+            && ev.released_count == 1
+            && ev.skipped_count == 0
+            && ev.triggered_at == 1_000
+    });
+    assert!(found, "SchTrig summary event missing or has wrong fields");
 }

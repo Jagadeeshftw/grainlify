@@ -21,7 +21,7 @@
 //! 1. **Exact subtraction**: `remaining_amount -= payout_amount` is always exact.
 //! 2. **No dust creation**: Partial releases never create or destroy tokens.
 //! 3. **Sum invariant**: At any point, `sum(all_payouts) + remaining == original`.
-//! 4. **Floor division for fees**: Fee calculations use floor division (tested separately).
+//! 4. **Ceiling division for fees**: Fee calculations round up, matching `crate::fee::calculate_fee` (tested separately).
 //!
 //! ## Dust Handling
 //!

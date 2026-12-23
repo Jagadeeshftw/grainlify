@@ -79,7 +79,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Registry full")]
+    #[should_panic(expected = "Error(Contract, #118)")]
     fn test_register_panics_when_registry_full() {
         let env = Env::default();
         env.mock_all_auths();
@@ -195,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Offset exceeds registry size")]
+    #[should_panic(expected = "Error(Contract, #108)")]
     fn test_list_deployed_contracts_offset_too_large() {
         let env = Env::default();
         env.mock_all_auths();
