@@ -29,11 +29,11 @@
 
 use crate::{
     BountyEscrowContract, BountyEscrowContractClient, CapabilityAction, DisputeOutcome,
-    DisputeReason, Error, EscrowStatus, FeeConfig, RefundMode,
+    DisputeReason, Error, EscrowStatus, FeeConfig, RefundMode, TreasuryDestination,
 };
 use soroban_sdk::{
     testutils::{Address as _, Ledger},
-    token, Address, Env,
+    token, Address, Env, Vec,
 };
 
 fn setup(env: &Env) -> (Address, Address, token::Client<'_>, BountyEscrowContractClient<'_>) {
@@ -115,6 +115,12 @@ fn test_all_error_codes_stable() {
     assert_eq!(Error::RouterNotConfigured as u32, 58);
     assert_eq!(Error::SlippageExceeded as u32, 59);
     assert_eq!(Error::FeeRoutingLocked as u32, 60);
+    assert_eq!(Error::EscrowArchived as u32, 61);
+    assert_eq!(Error::TicketInvalid as u32, 62);
+    assert_eq!(Error::ActionNotFound as u32, 63);
+    assert_eq!(Error::OracleNotConfigured as u32, 64);
+    assert_eq!(Error::CallerNotOracle as u32, 65);
+    assert_eq!(Error::OracleRefundAlreadyProcessed as u32, 66);
 }
 
 // --- Enum variant stability ---
@@ -122,6 +128,10 @@ fn test_all_error_codes_stable() {
 /// `EscrowStatus` variants must remain distinct and named consistently.
 #[test]
 fn test_escrow_status_variants_stable() {
+    assert_ne!(EscrowStatus::Draft, EscrowStatus::Locked);
+    assert_ne!(EscrowStatus::Draft, EscrowStatus::Released);
+    assert_ne!(EscrowStatus::Draft, EscrowStatus::Refunded);
+    assert_ne!(EscrowStatus::Draft, EscrowStatus::PartiallyRefunded);
     assert_ne!(EscrowStatus::Locked, EscrowStatus::Released);
     assert_ne!(EscrowStatus::Locked, EscrowStatus::Refunded);
     assert_ne!(EscrowStatus::Locked, EscrowStatus::PartiallyRefunded);
@@ -173,8 +183,12 @@ fn test_fee_config_fields_stable() {
     let cfg: FeeConfig = client.get_fee_config();
     let _: i128 = cfg.lock_fee_rate;
     let _: i128 = cfg.release_fee_rate;
+    let _: i128 = cfg.lock_fixed_fee;
+    let _: i128 = cfg.release_fixed_fee;
     let _: Address = cfg.fee_recipient;
     let _: bool = cfg.fee_enabled;
+    let _: Vec<TreasuryDestination> = cfg.treasury_destinations;
+    let _: bool = cfg.distribution_enabled;
 }
 
 /// `Escrow` struct fields must remain accessible with the same types.
@@ -190,6 +204,8 @@ fn test_escrow_struct_fields_stable() {
     let _: EscrowStatus = e.status;
     let _: u64 = e.deadline;
     let _: u32 = e.refund_history.len();
+    let _: bool = e.archived;
+    let _: Option<u64> = e.archived_at;
 }
 
 // --- Entrypoint behavioural contracts ---
@@ -436,7 +452,10 @@ fn test_dry_run_lock_is_read_only() {
     let (_, depositor, _, client) = setup(&env);
     let result = client.dry_run_lock(&depositor, &1, &1000, &9999);
     assert!(result.success);
-    assert!(client.try_get_escrow_info(&1).is_err());
+    assert_eq!(
+        client.try_get_escrow_info(&1).unwrap_err().unwrap(),
+        Error::BountyNotFound
+    );
 }
 
 /// `dry_run_release` does not change escrow status.
