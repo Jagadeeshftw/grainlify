@@ -30,8 +30,9 @@
 
 use super::*;
 use soroban_sdk::{
+    symbol_short,
     testutils::{Address as _, Events, Ledger},
-    token, Address, Env, Vec,
+    token, Address, Env, Symbol, TryFromVal, Vec,
 };
 
 // ─── Shared test fixture ─────────────────────────────────────────────────────
@@ -260,19 +261,26 @@ fn test_gas_budget_lock_cap_advisory_succeeds() {
     s.client
         .lock_funds(&s.depositor.clone(), &1, &1_000, &s.deadline());
 
-    // Verify a GasBudgetCapExceeded event was published.
+    // Verify the GasBudgetCapExceeded event (topic "gas_exc") was published.
+    let expected_topic = symbol_short!("gas_exc");
     let events = s.env.events().all();
-    let has_exceeded_event = events.iter().any(|e| {
-        let (_contract, topics, _data) = e;
-        // The topic tuple is (symbol_short!("gas_exc"), op_name).
-        // We just check that any event has at least one topic element.
-        topics.len() >= 1
+    let has_exceeded_event = events.iter().any(|(_contract, topics, _data)| {
+        topics
+            .iter()
+            .next()
+            .map(|topic| {
+                Symbol::try_from_val(&s.env, &topic).map_or(false, |sym| sym == expected_topic)
+            })
+            .unwrap_or(false)
     });
     // Funds are still locked (advisory mode did not revert).
     let escrow = s.client.get_escrow_info(&1);
     assert_eq!(escrow.status, EscrowStatus::Locked);
     // The exceeded event must have been published.
-    assert!(has_exceeded_event);
+    assert!(
+        has_exceeded_event,
+        "advisory cap breach must emit the gas_exc event"
+    );
 }
 
 #[test]
@@ -384,42 +392,75 @@ fn test_gas_budget_batch_release_cap_enforced() {
 
 #[test]
 fn test_gas_budget_warning_emitted_near_cap() {
+    // Probe the internal CPU usage of the second lock with an intentionally
+    // tiny advisory cap. The contract reports its own measured delta in the
+    // GasBudgetCapExceeded event, so the warning cap is derived from the exact
+    // internal measurement instead of an external estimate.
+    let probe = Setup::new();
+    probe.mint(2_000);
+    probe
+        .client
+        .lock_funds(&probe.depositor, &1, &1_000, &probe.deadline());
+    probe.set_lock_cap(1, false);
+    probe.env.budget().reset_unlimited();
+    probe
+        .client
+        .lock_funds(&probe.depositor, &2, &500, &probe.deadline());
+
+    let exc_topic = symbol_short!("gas_exc");
+    let mut internal_cpu = None;
+    for (_contract, topics, data) in probe.env.events().all().iter() {
+        let is_exc = topics
+            .iter()
+            .next()
+            .and_then(|topic| Symbol::try_from_val(&probe.env, &topic).ok())
+            .map_or(false, |sym| sym == exc_topic);
+        if is_exc {
+            if let Ok(ev) = crate::events::GasBudgetCapExceeded::try_from_val(&probe.env, &data) {
+                internal_cpu = Some(ev.cpu_used);
+            }
+        }
+    }
+    let cap = internal_cpu.expect("probe call must emit gas_exc with cpu_used");
+
     let s = Setup::new();
-    // Mint enough for two lock_funds calls.
     s.mint(2_000);
-
-    // First, measure the actual CPU cost of lock_funds.
-    s.env.budget().reset_unlimited();
-    let cpu_before = s.env.budget().cpu_instruction_cost();
-    s.client
-        .lock_funds(&s.depositor.clone(), &1, &1_000, &s.deadline());
-    let cpu_after = s.env.budget().cpu_instruction_cost();
-    let actual_cpu = cpu_after.saturating_sub(cpu_before);
-
-    // Set a cap that the next call will approach but not exceed (enforce = false):
-    // cap = actual_cpu * 10 / 8 means actual is at 80 % of cap — the warning threshold.
-    let cap = (actual_cpu as u128 * 10 / 8 + 1) as u64;
-
-    s.client.set_gas_budget(
-        &gas_budget::OperationBudget {
-            max_cpu_instructions: cap,
-            max_memory_bytes: 0,
-        },
-        &gas_budget::OperationBudget::uncapped(),
-        &gas_budget::OperationBudget::uncapped(),
-        &gas_budget::OperationBudget::uncapped(),
-        &gas_budget::OperationBudget::uncapped(),
-        &gas_budget::OperationBudget::uncapped(),
-        &false,
-    );
-
+    s.client.lock_funds(&s.depositor, &1, &1_000, &s.deadline());
+    s.set_lock_cap(cap, false);
     s.env.budget().reset_unlimited();
     s.client
         .lock_funds(&s.depositor.clone(), &2, &500, &s.deadline());
 
-    // Events were published; verify at least one event exists (advisory mode).
+    // The 80% warning event (topic "gas_warn") must be published.
+    let expected_topic = symbol_short!("gas_warn");
     let events = s.env.events().all();
-    assert!(!events.is_empty());
+    let has_warning_event = events.iter().any(|(_contract, topics, _data)| {
+        topics
+            .iter()
+            .next()
+            .map(|topic| {
+                Symbol::try_from_val(&s.env, &topic).map_or(false, |sym| sym == expected_topic)
+            })
+            .unwrap_or(false)
+    });
+    assert!(
+        has_warning_event,
+        "advisory usage above 80% of the cap must emit the gas_warn event"
+    );
+    let expected_exceeded = symbol_short!("gas_exc");
+    let has_exceeded_event = events.iter().any(|(_contract, topics, _data)| {
+        topics
+            .iter()
+            .next()
+            .map(|topic| {
+                Symbol::try_from_val(&s.env, &topic).map_or(false, |sym| sym == expected_exceeded)
+            })
+            .unwrap_or(false)
+    });
+    assert!(
+        !has_exceeded_event,
+        "usage below the cap must not emit the gas_exc event"
+    );
 }
 
 // ─── Config round-trip across multiple updates ───────────────────────────────
@@ -484,9 +525,7 @@ fn test_advisory_status_uncapped_default() {
     );
     // No caps means no advisory event emitted
     let events = s.env.events().all();
-    let has_advisory = events
-        .iter()
-        .any(|(_, topics, _)| topics.len() >= 1);
+    let has_advisory = events.iter().any(|(_, topics, _)| topics.len() >= 1);
     // We can't easily inspect symbol_short values in the test host, so we just
     // verify that the returned struct is correct — the event-emission path is
     // covered by test_advisory_status_emits_event_when_caps_configured below.
@@ -541,15 +580,20 @@ fn test_advisory_status_config_matches_get_gas_budget() {
         max_memory_bytes: 512_000,
     };
     s.client.set_gas_budget(
-        &uncapped, &release_cap, &uncapped, &uncapped, &uncapped, &uncapped, &false,
+        &uncapped,
+        &release_cap,
+        &uncapped,
+        &uncapped,
+        &uncapped,
+        &uncapped,
+        &false,
     );
 
     let direct_cfg = s.client.get_gas_budget();
     let advisory = s.client.get_gas_budget_advisory_status();
 
     assert_eq!(
-        direct_cfg.release.max_cpu_instructions,
-        advisory.config.release.max_cpu_instructions,
+        direct_cfg.release.max_cpu_instructions, advisory.config.release.max_cpu_instructions,
         "advisory config snapshot must match get_gas_budget"
     );
     assert_eq!(
@@ -765,23 +809,16 @@ fn test_fixture_hardening_all_ops_succeed_when_fully_uncapped() {
     // lock_funds
     s.client
         .lock_funds(&s.depositor.clone(), &1, &1_000, &s.deadline());
-    assert_eq!(
-        s.client.get_escrow_info(&1).status,
-        EscrowStatus::Locked
-    );
+    assert_eq!(s.client.get_escrow_info(&1).status, EscrowStatus::Locked);
 
     // partial_release
-    s.client
-        .partial_release(&1, &s.contributor.clone(), &400);
+    s.client.partial_release(&1, &s.contributor.clone(), &400);
 
     // release_funds (another escrow)
     s.client
         .lock_funds(&s.depositor.clone(), &2, &1_000, &s.deadline());
     s.client.release_funds(&2, &s.contributor.clone());
-    assert_eq!(
-        s.client.get_escrow_info(&2).status,
-        EscrowStatus::Released
-    );
+    assert_eq!(s.client.get_escrow_info(&2).status, EscrowStatus::Released);
 
     // refund (escrow with expired deadline)
     let past_deadline = s.env.ledger().timestamp() + 10;
@@ -789,10 +826,7 @@ fn test_fixture_hardening_all_ops_succeed_when_fully_uncapped() {
         .lock_funds(&s.depositor.clone(), &3, &500, &past_deadline);
     s.env.ledger().set_timestamp(past_deadline + 1);
     s.client.refund(&3);
-    assert_eq!(
-        s.client.get_escrow_info(&3).status,
-        EscrowStatus::Refunded
-    );
+    assert_eq!(s.client.get_escrow_info(&3).status, EscrowStatus::Refunded);
 
     // batch_lock_funds
     let deadline = s.deadline();
@@ -804,10 +838,7 @@ fn test_fixture_hardening_all_ops_succeed_when_fully_uncapped() {
         deadline,
     });
     s.client.batch_lock_funds(&items);
-    assert_eq!(
-        s.client.get_escrow_info(&10).status,
-        EscrowStatus::Locked
-    );
+    assert_eq!(s.client.get_escrow_info(&10).status, EscrowStatus::Locked);
 
     // batch_release_funds
     let mut rel_items: Vec<ReleaseFundsItem> = Vec::new(&s.env);
@@ -816,10 +847,7 @@ fn test_fixture_hardening_all_ops_succeed_when_fully_uncapped() {
         contributor: s.contributor.clone(),
     });
     s.client.batch_release_funds(&rel_items);
-    assert_eq!(
-        s.client.get_escrow_info(&10).status,
-        EscrowStatus::Released
-    );
+    assert_eq!(s.client.get_escrow_info(&10).status, EscrowStatus::Released);
 }
 
 /// Advisory status after set + reset returns to uncapped state.

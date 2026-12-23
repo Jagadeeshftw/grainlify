@@ -31,6 +31,9 @@ pub(crate) fn release_funds_logic(
 
     // 1. GUARD: acquire reentrancy lock
     reentrancy_guard::acquire(&env);
+    // Snapshot resource meters for gas cap enforcement (test / testutils only).
+    #[cfg(any(test, feature = "testutils"))]
+    let gas_snapshot = gas_budget::capture(&env);
 
     // 2. Contract must be initialized
     if !env.storage().instance().has(&DataKey::Admin) {
@@ -190,6 +193,19 @@ pub(crate) fn release_funds_logic(
             correlation_id: None,
         },
     );
+
+    // Gas budget cap enforcement (test / testutils only; see `gas_budget` module docs).
+    #[cfg(any(test, feature = "testutils"))]
+    {
+        let gas_cfg = gas_budget::get_config(&env);
+        gas_budget::check(
+            &env,
+            symbol_short!("release"),
+            &gas_cfg.release,
+            &gas_snapshot,
+            gas_cfg.enforce,
+        )?;
+    }
 
     // GUARD: release reentrancy lock
     reentrancy_guard::release(&env);
@@ -751,7 +767,7 @@ pub fn partial_release(
     admin.require_auth();
     // Snapshot resource meters for gas cap enforcement (test / testutils only).
     #[cfg(any(test, feature = "testutils"))]
-    let _gas_snapshot = gas_budget::capture(&env);
+    let gas_snapshot = gas_budget::capture(&env);
 
     if !env.storage().persistent().has(&DataKey::Escrow(bounty_id)) {
         reentrancy_guard::release(&env);
@@ -828,6 +844,19 @@ pub fn partial_release(
             correlation_id: None,
         },
     );
+
+    // Gas budget cap enforcement (test / testutils only; see `gas_budget` module docs).
+    #[cfg(any(test, feature = "testutils"))]
+    {
+        let gas_cfg = gas_budget::get_config(&env);
+        gas_budget::check(
+            &env,
+            symbol_short!("part_rel"),
+            &gas_cfg.partial_release,
+            &gas_snapshot,
+            gas_cfg.enforce,
+        )?;
+    }
 
     // GUARD: release reentrancy lock
     reentrancy_guard::release(&env);
