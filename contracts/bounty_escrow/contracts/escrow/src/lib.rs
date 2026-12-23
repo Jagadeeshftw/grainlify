@@ -87,7 +87,8 @@ mod test_admin_rotation;
 mod event_payload_fixtures;
 #[cfg(test)]
 mod test_timelock;
-// #[cfg(test)] mod test_archival_ttl; // pre-existing breakage: depends on query/metadata/analytics API never implemented (see #1975 CI)
+#[cfg(test)]
+mod test_archival_ttl;
 #[cfg(test)]
 mod test_bounded_pagination;
 #[cfg(test)]
