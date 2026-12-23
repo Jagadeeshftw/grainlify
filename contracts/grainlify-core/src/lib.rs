@@ -1074,7 +1074,7 @@ impl GrainlifyContract {
     /// One-time initialization: set the admin and initial version. Requires `admin` auth.
     pub fn init_admin(env: Env, admin: Address) {
         if env.storage().instance().has(&DataKey::Version) {
-            panic!("{}", ContractError::AlreadyInitialized as u32);
+            panic_with_error!(&env, ContractError::AlreadyInitialized);
         }
         admin.require_auth();
         env.storage().instance().set(&DataKey::Admin, &admin);
@@ -1166,7 +1166,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         let _ = new_wasm_hash;
         panic!("Direct upgrades disabled: use propose_upgrade and execute_upgrade");
@@ -1469,7 +1469,7 @@ impl GrainlifyContract {
     pub fn require_min_version(env: Env, min_numeric: u32) {
         let cur = Self::get_version_numeric_encoded(env.clone());
         if cur == 0 {
-            panic!("{}", ContractError::NotInitialized as u32);
+            panic_with_error!(&env, ContractError::NotInitialized);
         }
         if cur < min_numeric {
             panic!("version_too_low");
@@ -1865,7 +1865,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::ConfigSnapshot(snapshot_id))
-            .unwrap_or_else(|| panic!("{}", ContractError::SnapshotPruned as u32));
+            .unwrap_or_else(|| panic_with_error!(env, ContractError::SnapshotPruned));
 
         let current_admin: Option<Address> = env.storage().instance().get(&DataKey::Admin);
 
@@ -2357,7 +2357,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         Self::require_not_read_only(&env);
         let ts = env.ledger().timestamp();
@@ -2421,7 +2421,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         env.storage()
             .instance()
@@ -2619,7 +2619,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         Self::require_not_read_only(&env);
         let commitment = MigrationCommitment {
@@ -2718,7 +2718,7 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic!("{}", ContractError::NotInitialized as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
         admin.require_auth();
         Self::require_not_read_only(&env);
 
@@ -2736,10 +2736,10 @@ impl GrainlifyContract {
             .storage()
             .instance()
             .get(&DataKey::MigrationCommitment(target_version))
-            .unwrap_or_else(|| panic!("{}", ContractError::MigrationCommitmentNotFound as u32));
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::MigrationCommitmentNotFound));
 
         if commitment.hash != migration_hash {
-            panic!("{}", ContractError::MigrationHashMismatch as u32);
+            panic_with_error!(&env, ContractError::MigrationHashMismatch);
         }
 
         let current_version: u32 = env.storage().instance().get(&DataKey::Version).unwrap_or(1);
