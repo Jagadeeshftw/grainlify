@@ -37,6 +37,13 @@ export type {
   ProgramReleaseSchedule,
   PayoutQueryFilter,
   ScheduleQueryFilter,
+  IdempotencyRecord,
+  BeneficiarySplit,
+  SplitConfig,
+  SplitPayoutResult,
+  ClaimStatus,
+  ClaimRecord,
+  BatchReceipt,
 } from "./program-escrow-client";
 
 export { GovernanceClient } from "./governance-client";
@@ -87,5 +94,6 @@ export {
   getContractErrorMessage,
   BOUNTY_ESCROW_ERROR_MAP,
   GOVERNANCE_ERROR_MAP,
+  PROGRAM_ESCROW_ERROR_MAP,
   CIRCUIT_BREAKER_ERROR_MAP,
 } from "./errors";

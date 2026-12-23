@@ -389,7 +389,7 @@ describe("Enum size regression guards", () => {
   it("ContractErrorCode has the expected number of values", () => {
     const count = Object.keys(ContractErrorCode).length;
     // Update this if the unified registry gains or removes codes.
-    expect(count).toBe(82);
+    expect(count).toBe(121);
   });
 
   it("BOUNTY_ESCROW_ERROR_MAP has the expected number of entries", () => {

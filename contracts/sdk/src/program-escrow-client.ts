@@ -12,7 +12,12 @@ import {
   PROGRAM_ESCROW_SPEC,
   SEP41_TOKEN_SPEC,
 } from "./contract-spec";
-import { NetworkError, ValidationError } from "./errors";
+import {
+  ContractErrorCode,
+  NetworkError,
+  ValidationError,
+  createContractError,
+} from "./errors";
 import { BaseClientConfig, BaseContractClient } from "./base-client";
 
 export interface ProgramEscrowConfig extends BaseClientConfig {
@@ -73,6 +78,56 @@ export interface ScheduleQueryFilter {
   max_amount?: bigint;
   min_release_timestamp?: number;
   max_release_timestamp?: number;
+}
+
+export interface IdempotencyRecord {
+  idempotency_key: string;
+  operation_type: string;
+  success: boolean;
+  executed_at: bigint;
+  executor: string;
+  program_id: string;
+  total_amount: bigint;
+  recipient_count: number;
+  error_code: number | null;
+}
+
+export interface BeneficiarySplit {
+  recipient: string;
+  share_bps: bigint;
+}
+
+export interface SplitConfig {
+  program_id: string;
+  beneficiaries: BeneficiarySplit[];
+  active: boolean;
+}
+
+export interface SplitPayoutResult {
+  total_distributed: bigint;
+  recipient_count: number;
+  remaining_balance: bigint;
+}
+
+export type ClaimStatus = "Pending" | "Completed" | "Cancelled" | "Expired";
+
+export interface ClaimRecord {
+  claim_id: bigint;
+  program_id: string;
+  recipient: string;
+  amount: bigint;
+  claim_deadline: bigint;
+  created_at: bigint;
+  status: ClaimStatus;
+}
+
+export interface BatchReceipt {
+  version: number;
+  batch_id: bigint;
+  merkle_root: Uint8Array;
+  total_amount: bigint;
+  recipient_count: number;
+  timestamp: bigint;
 }
 
 /**
@@ -306,32 +361,7 @@ export class ProgramEscrowClient extends BaseContractClient {
     amounts: bigint[],
     sourceKeypair: Keypair,
   ): Promise<ProgramData> {
-    if (recipients.length === 0) {
-      throw new ValidationError(
-        "Recipients array cannot be empty",
-        "recipients",
-      );
-    }
-
-    if (recipients.length !== amounts.length) {
-      throw new ValidationError(
-        "Recipients and amounts arrays must have the same length",
-        "recipients",
-      );
-    }
-
-    for (let i = 0; i < amounts.length; i++) {
-      if (amounts[i] <= 0n) {
-        throw new ValidationError(
-          `Amount at index ${i} must be greater than zero`,
-          "amounts",
-        );
-      }
-    }
-
-    for (let i = 0; i < recipients.length; i++) {
-      this.validateAddress(recipients[i], `recipients[${i}]`);
-    }
+    this.validateBatchPayoutInputs(recipients, amounts);
 
     try {
       const result = await this.invokeContract(
@@ -493,6 +523,358 @@ export class ProgramEscrowClient extends BaseContractClient {
     }
   }
 
+  // ---------------------------------------------------------------------
+  // Idempotent payouts
+  // ---------------------------------------------------------------------
+
+  /**
+   * Execute a single payout guarded by an optional idempotency key.
+   * Replaying a used key returns the current program state without paying again.
+   */
+  async singlePayoutIdempotent(
+    recipient: string,
+    amount: bigint,
+    idempotencyKey: string | null | undefined,
+    sourceKeypair: Keypair,
+  ): Promise<ProgramData> {
+    this.validateAddress(recipient, "recipient");
+    if (amount <= 0n) {
+      throw new ValidationError("Amount must be greater than zero", "amount");
+    }
+    if (idempotencyKey !== null && idempotencyKey !== undefined) {
+      this.validateIdempotencyKey(idempotencyKey);
+    }
+
+    try {
+      const result = await this.invokeContract(
+        "single_payout_idempotent",
+        {
+          recipient,
+          amount,
+          idempotency_key: idempotencyKey ?? null,
+        },
+        sourceKeypair,
+      );
+      return this.parseProgramData(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /**
+   * Execute a batch payout guarded by an idempotency key.
+   * Replaying a used key returns the current program state without paying again.
+   */
+  async batchPayoutIdempotent(
+    idempotencyKey: string,
+    recipients: string[],
+    amounts: bigint[],
+    sourceKeypair: Keypair,
+  ): Promise<ProgramData> {
+    this.validateIdempotencyKey(idempotencyKey);
+    this.validateBatchPayoutInputs(recipients, amounts);
+
+    try {
+      const result = await this.invokeContract(
+        "batch_payout_idempotent",
+        { idempotency_key: idempotencyKey, recipients, amounts },
+        sourceKeypair,
+      );
+      return this.parseProgramData(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /** Look up the stored idempotency record for a key, or null if unused. */
+  async getIdempotencyKeyStatus(
+    idempotencyKey: string,
+  ): Promise<IdempotencyRecord | null> {
+    try {
+      const result = await this.invokeContract("get_idempotency_key_status", {
+        idempotency_key: idempotencyKey,
+      });
+      return this.parseOptionalStruct<IdempotencyRecord>(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Payout splits
+  // ---------------------------------------------------------------------
+
+  /** Set or replace a program's payout split configuration. */
+  async setSplitConfig(
+    programId: string,
+    beneficiaries: BeneficiarySplit[],
+    sourceKeypair: Keypair,
+  ): Promise<SplitConfig> {
+    this.validateProgramId(programId);
+    if (beneficiaries.length === 0) {
+      throw new ValidationError(
+        "Beneficiaries array cannot be empty",
+        "beneficiaries",
+      );
+    }
+    let totalShares = 0n;
+    beneficiaries.forEach((beneficiary, index) => {
+      this.validateAddress(
+        beneficiary.recipient,
+        `beneficiaries[${index}].recipient`,
+      );
+      if (beneficiary.share_bps <= 0n) {
+        throw new ValidationError(
+          `Share at index ${index} must be greater than zero`,
+          "beneficiaries",
+        );
+      }
+      totalShares += beneficiary.share_bps;
+    });
+    if (totalShares !== 10_000n) {
+      throw new ValidationError(
+        "Beneficiary shares must sum to 10000 basis points",
+        "beneficiaries",
+      );
+    }
+
+    try {
+      const result = await this.invokeContract(
+        "set_split_config",
+        { program_id: programId, beneficiaries },
+        sourceKeypair,
+      );
+      return this.parseStruct<SplitConfig>(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /** Fetch a program's split configuration, or null if none is set. */
+  async getSplitConfig(programId: string): Promise<SplitConfig | null> {
+    this.validateProgramId(programId);
+    try {
+      const result = await this.invokeContract("get_split_config", {
+        program_id: programId,
+      });
+      return this.parseOptionalStruct<SplitConfig>(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /** Disable a program's split configuration. */
+  async disableSplitConfig(
+    programId: string,
+    sourceKeypair: Keypair,
+  ): Promise<void> {
+    this.validateProgramId(programId);
+    try {
+      await this.invokeContract(
+        "disable_split_config",
+        { program_id: programId },
+        sourceKeypair,
+      );
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /** Distribute a total amount across the program's active split configuration. */
+  async executeSplitPayout(
+    programId: string,
+    totalAmount: bigint,
+    sourceKeypair: Keypair,
+  ): Promise<SplitPayoutResult> {
+    this.validateProgramId(programId);
+    if (totalAmount <= 0n) {
+      throw new ValidationError(
+        "Amount must be greater than zero",
+        "totalAmount",
+      );
+    }
+    try {
+      const result = await this.invokeContract(
+        "execute_split_payout",
+        { program_id: programId, total_amount: totalAmount },
+        sourceKeypair,
+      );
+      return this.parseStruct<SplitPayoutResult>(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /** Preview the per-beneficiary amounts a split payout would distribute. */
+  async previewSplit(
+    programId: string,
+    totalAmount: bigint,
+  ): Promise<BeneficiarySplit[]> {
+    this.validateProgramId(programId);
+    if (totalAmount <= 0n) {
+      throw new ValidationError(
+        "Amount must be greater than zero",
+        "totalAmount",
+      );
+    }
+    try {
+      const result = await this.invokeContract("preview_split", {
+        program_id: programId,
+        total_amount: totalAmount,
+      });
+      return this.parseStruct<BeneficiarySplit[]>(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Pending claims
+  // ---------------------------------------------------------------------
+
+  /** Reserve escrowed funds for a recipient-controlled claim; returns the claim ID. */
+  async createPendingClaim(
+    programId: string,
+    recipient: string,
+    amount: bigint,
+    claimDeadline: number,
+    sourceKeypair: Keypair,
+  ): Promise<bigint> {
+    this.validateProgramId(programId);
+    this.validateAddress(recipient, "recipient");
+    if (amount <= 0n) {
+      throw new ValidationError("Amount must be greater than zero", "amount");
+    }
+    try {
+      const result = await this.invokeContract(
+        "create_pending_claim",
+        {
+          program_id: programId,
+          recipient,
+          amount,
+          claim_deadline: claimDeadline,
+        },
+        sourceKeypair,
+      );
+      return BigInt(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /** Execute a pending claim and transfer its reserved funds. */
+  async executeClaim(
+    programId: string,
+    claimId: bigint | number,
+    recipient: string,
+    sourceKeypair: Keypair,
+  ): Promise<void> {
+    this.validateProgramId(programId);
+    this.validateAddress(recipient, "recipient");
+    try {
+      await this.invokeContract(
+        "execute_claim",
+        {
+          program_id: programId,
+          claim_id: claimId,
+          recipient,
+        },
+        sourceKeypair,
+      );
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /** Cancel a pending claim and return its reserved amount to escrow. */
+  async cancelClaim(
+    programId: string,
+    claimId: bigint | number,
+    admin: string,
+    sourceKeypair: Keypair,
+  ): Promise<void> {
+    this.validateProgramId(programId);
+    this.validateAddress(admin, "admin");
+    try {
+      await this.invokeContract(
+        "cancel_claim",
+        {
+          program_id: programId,
+          claim_id: claimId,
+          admin,
+        },
+        sourceKeypair,
+      );
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /** Fetch a stored claim record. */
+  async getClaim(
+    programId: string,
+    claimId: bigint | number,
+  ): Promise<ClaimRecord> {
+    this.validateProgramId(programId);
+    try {
+      const result = await this.invokeContract("get_claim", {
+        program_id: programId,
+        claim_id: claimId,
+      });
+      return this.parseClaimRecord(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /** Return the configured default claim window in seconds. */
+  async getClaimWindow(): Promise<bigint> {
+    try {
+      const result = await this.invokeContract("get_claim_window", {});
+      return BigInt(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Batch payouts with receipts
+  // ---------------------------------------------------------------------
+
+  /** Execute a batch payout and store a Merkle-rooted receipt. */
+  async batchPayoutWithReceipt(
+    recipients: string[],
+    amounts: bigint[],
+    merkleRoot: Buffer | Uint8Array | string,
+    sourceKeypair: Keypair,
+  ): Promise<BatchReceipt> {
+    this.validateBatchPayoutInputs(recipients, amounts);
+    try {
+      const result = await this.invokeContract(
+        "batch_payout_with_receipt",
+        { recipients, amounts, merkle_root: merkleRoot },
+        sourceKeypair,
+      );
+      return this.parseStruct<BatchReceipt>(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /** Fetch a stored batch receipt by receipt ID, or null if not found. */
+  async getBatchReceipt(
+    receiptId: bigint | number,
+  ): Promise<BatchReceipt | null> {
+    try {
+      const result = await this.invokeContract("get_batch_receipt", {
+        receipt_id: receiptId,
+      });
+      return this.parseOptionalStruct<BatchReceipt>(result);
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
   /** Encode positional arguments through the contract spec. */
   protected encodeArguments(
     method: string,
@@ -624,6 +1006,76 @@ export class ProgramEscrowClient extends BaseContractClient {
       }
     });
     return named;
+  }
+
+  private validateProgramId(programId: string): void {
+    if (!programId || programId.trim().length === 0) {
+      throw new ValidationError("Program ID cannot be empty", "programId");
+    }
+  }
+
+  private validateBatchPayoutInputs(
+    recipients: string[],
+    amounts: bigint[],
+  ): void {
+    if (recipients.length === 0) {
+      throw new ValidationError(
+        "Recipients array cannot be empty",
+        "recipients",
+      );
+    }
+
+    if (recipients.length !== amounts.length) {
+      throw new ValidationError(
+        "Recipients and amounts arrays must have the same length",
+        "recipients",
+      );
+    }
+
+    for (let i = 0; i < amounts.length; i++) {
+      if (amounts[i] <= 0n) {
+        throw new ValidationError(
+          `Amount at index ${i} must be greater than zero`,
+          "amounts",
+        );
+      }
+    }
+
+    for (let i = 0; i < recipients.length; i++) {
+      this.validateAddress(recipients[i], `recipients[${i}]`);
+    }
+  }
+
+  /**
+   * Matches the contract's key rule (issue #2102): 1-128 ASCII characters
+   * from [A-Za-z0-9_-]. Rejects before any RPC call.
+   */
+  private validateIdempotencyKey(key: string): void {
+    if (typeof key !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(key)) {
+      throw createContractError(
+        ContractErrorCode.IDEMPOTENCY_KEY_INVALID,
+        "key must be 1-128 characters using only letters, digits, '-' and '_'",
+      );
+    }
+  }
+
+  private parseStruct<T>(result: any): T {
+    return this.toPlainObject(result) as T;
+  }
+
+  private parseOptionalStruct<T>(result: any): T | null {
+    if (result === null || result === undefined) {
+      return null;
+    }
+    return this.toPlainObject(result) as T;
+  }
+
+  private parseClaimRecord(result: any): ClaimRecord {
+    const record = this.toPlainObject(result) as any;
+    if (Array.isArray(record?.status) && record.status.length === 1) {
+      record.status = record.status[0];
+    }
+    return record as ClaimRecord;
   }
 
   private parseProgramData(result: any): ProgramData {
